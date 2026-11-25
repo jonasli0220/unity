@@ -373,6 +373,29 @@ function Normalize-Ticket {
     }
 }
 
+function Get-TicketEndpoint {
+    param($Config)
+
+    $endpoint = [string](Get-PropertyValue $Config @("ticketEndpoint", "endpoint"))
+    if ([string]::IsNullOrWhiteSpace($endpoint)) {
+        return $endpoint
+    }
+
+    try {
+        $uri = [uri]$endpoint
+        if ($uri.Scheme -eq "http" -and $uri.Host -in @("127.0.0.1", "localhost") -and
+            $uri.Port -eq 18765 -and $uri.AbsolutePath.TrimEnd("/") -eq "/api/my-open-workitems") {
+            $builder = [System.UriBuilder]::new($uri)
+            $builder.Port = 18766
+            return $builder.Uri.AbsoluteUri
+        }
+    }
+    catch {
+    }
+
+    return $endpoint
+}
+
 function Test-LocalTicketEndpoint {
     param([string]$Endpoint)
 
@@ -382,7 +405,7 @@ function Test-LocalTicketEndpoint {
 
     try {
         $uri = [uri]$Endpoint
-        return ($uri.Scheme -eq "http" -and $uri.Host -in @("127.0.0.1", "localhost") -and $uri.Port -eq 18765)
+        return ($uri.Scheme -eq "http" -and $uri.Host -in @("127.0.0.1", "localhost") -and $uri.Port -eq 18766)
     }
     catch {
         return $false
@@ -391,8 +414,8 @@ function Test-LocalTicketEndpoint {
 
 function Test-LocalTicketServiceHealth {
     try {
-        $health = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:18765/health" -TimeoutSec 2
-        return ($health.ok -eq $true)
+        $health = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:18766/health" -TimeoutSec 2
+        return ($health.ok -eq $true -and $health.service -eq "QuickReleaseMerge")
     }
     catch {
         return $false
@@ -402,7 +425,7 @@ function Test-LocalTicketServiceHealth {
 function Ensure-LocalTicketService {
     param($Config)
 
-    $endpoint = [string](Get-PropertyValue $Config @("ticketEndpoint", "endpoint"))
+    $endpoint = Get-TicketEndpoint $Config
     if (-not (Test-LocalTicketEndpoint $endpoint)) {
         return
     }
@@ -418,7 +441,7 @@ function Ensure-LocalTicketService {
 
     $serviceCmd = Resolve-ToolPath $serviceCommand
     if (-not (Test-Path -LiteralPath $serviceCmd -PathType Leaf)) {
-        return
+        throw "找不到快速 merge 专用单据服务启动文件：$serviceCmd。请检查工具包是否完整。"
     }
 
     $apiKey = [string]$env:MEEGO_BASE_API_KEY
@@ -426,22 +449,23 @@ function Ensure-LocalTicketService {
         $apiKey = [Environment]::GetEnvironmentVariable("MEEGO_BASE_API_KEY", "User")
     }
     if ([string]::IsNullOrWhiteSpace($apiKey)) {
-        return
+        throw "未配置 Meego Base API Key，请运行 SetupLocalMeegoKey.cmd 后重试。"
     }
 
-    Start-Process -FilePath "cmd.exe" -ArgumentList @("/k", "`"$serviceCmd`"") -WorkingDirectory (Split-Path -Parent $serviceCmd) -WindowStyle Minimized | Out-Null
+    Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$serviceCmd`"") -WorkingDirectory (Split-Path -Parent $serviceCmd) -WindowStyle Hidden | Out-Null
     for ($i = 1; $i -le 20; $i += 1) {
         Start-Sleep -Milliseconds 500
         if (Test-LocalTicketServiceHealth) {
             return
         }
     }
+    throw "快速 merge 专用单据服务未能启动（端口 18766）。请检查该端口是否被其他程序占用，或重新运行 SetupLocalMeegoKey.cmd；不会使用其他工具的单据服务。"
 }
 
 function Get-TicketsFromEndpoint {
     param($Config, $Identity, [bool]$ForceRefresh)
 
-    $endpoint = [string](Get-PropertyValue $Config @("ticketEndpoint", "endpoint"))
+    $endpoint = Get-TicketEndpoint $Config
     if ([string]::IsNullOrWhiteSpace($endpoint)) {
         return @()
     }

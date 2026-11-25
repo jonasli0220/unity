@@ -224,7 +224,7 @@ function Handle-Request {
     $path = $request.Url.AbsolutePath.TrimEnd("/")
 
     if ($path -eq "/health") {
-        Write-JsonResponse $response ([pscustomobject]@{ ok = $true })
+        Write-JsonResponse $response ([pscustomobject]@{ ok = $true; service = "QuickReleaseMerge" })
         return
     }
 
@@ -248,7 +248,7 @@ if ($null -eq $config) {
 
 $prefix = [string]$config.prefix
 if ([string]::IsNullOrWhiteSpace($prefix)) {
-    $prefix = "http://127.0.0.1:18765/"
+    $prefix = "http://127.0.0.1:18766/"
 }
 if (-not $prefix.EndsWith("/")) {
     $prefix = "$prefix/"

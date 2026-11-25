@@ -34,8 +34,8 @@ function Get-UserApiKey {
 
 function Test-TicketServiceHealth {
     try {
-        $health = Invoke-RestMethod -Uri "http://127.0.0.1:18765/health" -TimeoutSec 3
-        return ($health.ok -eq $true)
+        $health = Invoke-RestMethod -Uri "http://127.0.0.1:18766/health" -TimeoutSec 3
+        return ($health.ok -eq $true -and $health.service -eq "QuickReleaseMerge")
     }
     catch {
         return $false
@@ -58,8 +58,8 @@ function Start-TicketService {
     }
 
     Write-Host "Starting QuickReleaseMerge ticket service..."
-    $serviceArgument = "/k `"$ticketServiceCmd`""
-    Start-Process -FilePath "cmd.exe" -ArgumentList $serviceArgument -WorkingDirectory $scriptRoot -WindowStyle Minimized | Out-Null
+    $serviceArgument = "/c `"$ticketServiceCmd`""
+    Start-Process -FilePath "cmd.exe" -ArgumentList $serviceArgument -WorkingDirectory $scriptRoot -WindowStyle Hidden | Out-Null
     for ($i = 1; $i -le 20; $i += 1) {
         Start-Sleep -Milliseconds 500
         if (Test-TicketServiceHealth) {

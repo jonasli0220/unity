@@ -17,7 +17,7 @@ if "%MEEGO_BASE_API_KEY%"=="" (
 )
 
 echo QuickReleaseMerge ticket service is running.
-echo Endpoint: http://127.0.0.1:18765/api/my-open-workitems
+echo Endpoint: http://127.0.0.1:18766/api/my-open-workitems
 echo Keep this window open while using QuickReleaseMerge.
 echo You can minimize it. Close it only when you no longer need SVN ticket lookup.
 echo.

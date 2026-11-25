@@ -1,6 +1,6 @@
 {
   "menuName": "快速 merge",
-  "ticketEndpoint": "http://127.0.0.1:18765/api/my-open-workitems",
+  "ticketEndpoint": "http://127.0.0.1:18766/api/my-open-workitems",
   "ticketServiceCommand": "server\\StartMeegoBaseTicketService.cmd",
   "userMapFile": "user-map.local.json",
   "cacheFile": "tickets.cache.json",

@@ -16,11 +16,13 @@
 - `config.local.json`：本机配置，不应打包分享，存放本机路径和个人偏好。
 - `settings.local.json`：窗口大小、列宽等 UI 偏好，不应打包分享。
 - `README.md`：安装、使用、排错说明。
+- `tests/`：不依赖真实 API key、SVN 工作副本或线上数据的轻量回归验证。
 
 ## 配置原则
 
 - 安装阶段只要求填写 Meego Base API key、TortoiseSVN 程序路径、trunk UI 路径。
 - QuickReleaseMerge 包必须自带单据服务；分享包内不再需要 `SvnFeishuCommitPicker` 同级目录。
+- 自带单据服务使用独立端口 `18766`，不得复用 SvnFeishuCommitPicker 的 `18765`；健康检查必须确认 `service=QuickReleaseMerge`，不能只判断 `ok=true`。主入口自动将旧版本地 `18765/api/my-open-workitems` 地址迁移到专用端口，不改变远程自定义 endpoint 或其他本机配置。
 - CN release / NA release UI 路径后置到第一次点击对应目标 merge 按钮时填写并保存。
 - RemoteAssets 路径不在安装阶段要求填写；优先根据标准目录或已配置 UI 路径自动检测，只有单据实际包含 RemoteAssets 改动且自动检测失败时才提示选择并保存。
 - 不需要 NA release 的同事不应在安装阶段被要求填写或拉取 NA UI 工作副本。
