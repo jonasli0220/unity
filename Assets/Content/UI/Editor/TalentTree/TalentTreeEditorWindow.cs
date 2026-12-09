@@ -16,6 +16,9 @@ namespace Dragon.UI.TalentTree.Editor
         private const float RightWidth = 280f;
         private const float MinZoom = 0.001f;
         private const float MaxZoom = 2.5f;
+        private const float AlignmentGridCellWidth = 164f;
+        private const float AlignmentGridCellHeight = 122f;
+        private const float MinGridSpacingOnScreen = 24f;
         private const int DefinitionPickerId = 0x54414C54;
         private static readonly string[] LineTextureResolutionLabels =
             { "原尺寸（100%）", "半尺寸（50%）", "四分之一（25%）" };
@@ -393,39 +396,34 @@ namespace Dragon.UI.TalentTree.Editor
                 }
                 using (new GUILayout.HorizontalScope())
                 {
-                    GUILayout.Label("对齐参考图", EditorStyles.miniLabel, GUILayout.Width(72f));
+                    GUILayout.Label("对齐网格", EditorStyles.miniLabel, GUILayout.Width(60f));
                     using (new EditorGUI.DisabledScope(layout == null))
                     {
-                        Texture2D nextImage = (Texture2D)EditorGUILayout.ObjectField(
-                            layout != null ? layout.alignmentReferenceImage : null, typeof(Texture2D), false,
-                            GUILayout.Width(155f));
-                        bool nextVisible = GUILayout.Toggle(layout != null && layout.showAlignmentReference,
+                        EditorGUI.BeginChangeCheck();
+                        bool nextVisible = GUILayout.Toggle(layout != null && layout.showAlignmentGrid,
                             "显示", EditorStyles.toolbarButton, GUILayout.Width(46f));
                         GUILayout.Label("比例", EditorStyles.miniLabel, GUILayout.Width(28f));
                         float nextScale = EditorGUILayout.Slider(
-                            layout != null ? layout.alignmentReferenceScale : 1f, 0.1f, 4f,
+                            layout != null ? layout.alignmentGridScale : 1f, 0.1f, 4f,
                             GUILayout.Width(160f));
                         GUILayout.Label("透明度", EditorStyles.miniLabel, GUILayout.Width(46f));
                         float nextOpacity = EditorGUILayout.Slider(
-                            layout != null ? layout.alignmentReferenceOpacity : 0.8f, 0f, 1f,
+                            layout != null ? layout.alignmentGridOpacity : 0.8f, 0f, 1f,
                             GUILayout.Width(135f));
                         GUILayout.Label("偏移", EditorStyles.miniLabel, GUILayout.Width(28f));
                         Vector2 nextOffset = EditorGUILayout.Vector2Field(GUIContent.none,
-                            layout != null ? layout.alignmentReferenceOffset : Vector2.zero,
+                            layout != null ? layout.alignmentGridOffset : Vector2.zero,
                             GUILayout.Width(170f));
-                        if (layout != null && (nextImage != layout.alignmentReferenceImage ||
-                            nextVisible != layout.showAlignmentReference ||
-                            !Mathf.Approximately(nextScale, layout.alignmentReferenceScale) ||
-                            !Mathf.Approximately(nextOpacity, layout.alignmentReferenceOpacity) ||
-                            nextOffset != layout.alignmentReferenceOffset))
+                        if (EditorGUI.EndChangeCheck() && layout != null &&
+                            IsFinite(nextScale) && IsFinite(nextOpacity) &&
+                            IsFinite(nextOffset.x) && IsFinite(nextOffset.y))
                         {
-                            int group = BeginUndoGroup("调整天赋树对齐参考图");
-                            Undo.RecordObject(layout, "调整天赋树对齐参考图");
-                            layout.alignmentReferenceImage = nextImage;
-                            layout.showAlignmentReference = nextVisible;
-                            layout.alignmentReferenceScale = Mathf.Clamp(nextScale, 0.1f, 4f);
-                            layout.alignmentReferenceOpacity = Mathf.Clamp01(nextOpacity);
-                            layout.alignmentReferenceOffset = nextOffset;
+                            int group = BeginUndoGroup("调整天赋树对齐网格");
+                            Undo.RecordObject(layout, "调整天赋树对齐网格");
+                            layout.showAlignmentGrid = nextVisible;
+                            layout.alignmentGridScale = Mathf.Clamp(nextScale, 0.1f, 4f);
+                            layout.alignmentGridOpacity = Mathf.Clamp01(nextOpacity);
+                            layout.alignmentGridOffset = nextOffset;
                             EditorUtility.SetDirty(layout);
                             EndUndoGroup(group);
                             Repaint();
@@ -662,11 +660,14 @@ namespace Dragon.UI.TalentTree.Editor
             GUI.BeginGroup(rect);
             var local = new Rect(0, 0, rect.width, rect.height);
             EditorGUI.DrawRect(local, new Color(0.075f, 0.09f, 0.12f));
-            bool referenceVisible = DrawAlignmentReference(local);
             Handles.BeginGUI();
             if (layout != null && layout.guideMode == TalentTreeGuideMode.Horizontal1080)
-                DrawHorizontalGuide(local, referenceVisible);
-            else DrawSectors(local);
+                DrawHorizontalGuide(local);
+            else
+            {
+                DrawAlignmentGrid(local);
+                DrawSectors(local);
+            }
             DrawEdges(local);
             DrawNodes(local);
             if (marqueeActive)
@@ -687,28 +688,69 @@ namespace Dragon.UI.TalentTree.Editor
             GUI.EndGroup();
         }
 
-        private bool DrawAlignmentReference(Rect canvas)
+        private void DrawAlignmentGrid(Rect canvas)
         {
-            if (layout == null || !layout.showAlignmentReference || layout.alignmentReferenceImage == null ||
-                layout.alignmentReferenceOpacity <= 0f || layout.alignmentReferenceScale <= 0f ||
-                float.IsNaN(layout.alignmentReferenceOpacity) || float.IsInfinity(layout.alignmentReferenceOpacity) ||
-                float.IsNaN(layout.alignmentReferenceOffset.x) || float.IsInfinity(layout.alignmentReferenceOffset.x) ||
-                float.IsNaN(layout.alignmentReferenceOffset.y) || float.IsInfinity(layout.alignmentReferenceOffset.y))
-                return false;
-            float width = layout.alignmentReferenceImage.width * layout.alignmentReferenceScale * zoom;
-            float height = layout.alignmentReferenceImage.height * layout.alignmentReferenceScale * zoom;
-            if (float.IsNaN(width) || float.IsInfinity(width) || float.IsNaN(height) || float.IsInfinity(height) ||
-                width < 2f || height < 2f) return false;
-            Vector2 center = BoardToCanvas(layout.alignmentReferenceOffset, canvas);
-            Rect imageRect = new Rect(center.x - width * 0.5f, center.y - height * 0.5f, width, height);
-            if (!imageRect.Overlaps(canvas)) return false;
-            Color oldColor = GUI.color;
-            GUI.color = new Color(oldColor.r, oldColor.g, oldColor.b,
-                oldColor.a * Mathf.Clamp01(layout.alignmentReferenceOpacity));
-            GUI.DrawTexture(imageRect, layout.alignmentReferenceImage, ScaleMode.StretchToFill);
-            GUI.color = oldColor;
-            return true;
+            if (layout == null || !layout.showAlignmentGrid || canvas.width <= 0f || canvas.height <= 0f ||
+                !IsFinite(layout.alignmentGridOpacity) || layout.alignmentGridOpacity <= 0f ||
+                !IsFinite(layout.alignmentGridScale) || !IsFinite(zoom) || zoom <= 0f) return;
+
+            Vector2 origin = BoardToCanvas(layout.alignmentGridOffset, canvas);
+            if (!IsFinite(origin.x) || !IsFinite(origin.y)) return;
+
+            float scale = Mathf.Clamp(layout.alignmentGridScale, 0.1f, 4f) * zoom;
+            // Keep every second line at each overview level so the grid stays anchored.
+            while (AlignmentGridCellHeight * scale < MinGridSpacingOnScreen)
+                scale *= 2f;
+            float cellWidth = AlignmentGridCellWidth * scale;
+            float cellHeight = AlignmentGridCellHeight * scale;
+            float opacity = Mathf.Clamp01(layout.alignmentGridOpacity);
+            float xPhase = (float)PositiveRemainder(origin.x, cellWidth);
+            float yPhase = (float)PositiveRemainder(origin.y, cellHeight);
+
+            using (new Handles.DrawingScope(new Color(0.59f, 0.75f, 0.9f, 0.19f * opacity)))
+            {
+                float slope = cellHeight / cellWidth;
+                DrawGridDiagonals(canvas, xPhase, yPhase, cellHeight, slope);
+                DrawGridDiagonals(canvas, xPhase, yPhase, cellHeight, -slope);
+
+                Handles.color = new Color(0.59f, 0.75f, 0.9f, 0.28f * opacity);
+                for (float x = xPhase; x < canvas.width; x += cellWidth)
+                    Handles.DrawLine(new Vector3(x, 0f), new Vector3(x, canvas.height));
+
+                Handles.color = new Color(0.59f, 0.75f, 0.9f, 0.45f * opacity);
+                for (float y = yPhase; y < canvas.height; y += cellHeight)
+                    Handles.DrawLine(new Vector3(0f, y), new Vector3(canvas.width, y));
+            }
         }
+
+        private static void DrawGridDiagonals(Rect canvas, float xPhase, float yPhase, float spacing, float slope)
+        {
+            // y = slope * x + intercept. Visit only intercepts that cross the viewport.
+            float minIntercept = Mathf.Min(0f, -slope * canvas.width);
+            float maxIntercept = canvas.height + Mathf.Max(0f, -slope * canvas.width);
+            float originIntercept = yPhase - slope * xPhase;
+            float first = minIntercept + (float)PositiveRemainder(originIntercept - minIntercept, spacing);
+            for (float intercept = first; intercept <= maxIntercept; intercept += spacing)
+            {
+                float topX = -intercept / slope;
+                float bottomX = (canvas.height - intercept) / slope;
+                float startX = Mathf.Max(0f, Mathf.Min(topX, bottomX));
+                float endX = Mathf.Min(canvas.width, Mathf.Max(topX, bottomX));
+                if (endX <= startX) continue;
+
+                Handles.DrawLine(
+                    new Vector3(startX, Mathf.Clamp(slope * startX + intercept, 0f, canvas.height)),
+                    new Vector3(endX, Mathf.Clamp(slope * endX + intercept, 0f, canvas.height)));
+            }
+        }
+
+        private static double PositiveRemainder(double value, double spacing)
+        {
+            double remainder = value % spacing;
+            return remainder < 0d ? remainder + spacing : remainder;
+        }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         private void DrawSectors(Rect canvas)
         {
@@ -730,17 +772,15 @@ namespace Dragon.UI.TalentTree.Editor
             }
         }
 
-        private void DrawHorizontalGuide(Rect canvas, bool referenceVisible)
+        private void DrawHorizontalGuide(Rect canvas)
         {
             float top = BoardToCanvas(new Vector2(0f, TalentTreeHorizontalCanvas.HalfHeight), canvas).y;
             float bottom = BoardToCanvas(new Vector2(0f, -TalentTreeHorizontalCanvas.HalfHeight), canvas).y;
             float safeTop = BoardToCanvas(new Vector2(0f, TalentTreeHorizontalCanvas.SafeHalfHeight), canvas).y;
             float safeBottom = BoardToCanvas(new Vector2(0f, -TalentTreeHorizontalCanvas.SafeHalfHeight), canvas).y;
-            if (!referenceVisible)
-            {
-                DrawGuideBand(canvas, top, bottom, new Color(0.13f, 0.18f, 0.24f, 0.55f));
-                DrawGuideBand(canvas, safeTop, safeBottom, new Color(0.15f, 0.25f, 0.28f, 0.42f));
-            }
+            DrawGuideBand(canvas, top, bottom, new Color(0.13f, 0.18f, 0.24f, 0.55f));
+            DrawGuideBand(canvas, safeTop, safeBottom, new Color(0.15f, 0.25f, 0.28f, 0.42f));
+            DrawAlignmentGrid(canvas);
             DrawGuideLine(canvas, top, new Color(0.9f, 0.5f, 0.35f, 0.85f), "画布上边界 +540");
             DrawGuideLine(canvas, bottom, new Color(0.9f, 0.5f, 0.35f, 0.85f), "画布下边界 -540");
             DrawGuideLine(canvas, safeTop, new Color(0.55f, 0.85f, 0.72f, 0.85f), "安全区上边界 +420");

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Dragon.UI.TalentTree.Editor
 {
@@ -46,11 +47,14 @@ namespace Dragon.UI.TalentTree.Editor
     {
         public TalentTreeDefinition definition;
         public TalentTreeGuideMode guideMode = TalentTreeGuideMode.SixSectors;
-        public Texture2D alignmentReferenceImage;
-        public bool showAlignmentReference = true;
-        [Min(0.01f)] public float alignmentReferenceScale = 1f;
-        public Vector2 alignmentReferenceOffset = Vector2.zero;
-        [Range(0f, 1f)] public float alignmentReferenceOpacity = 0.8f;
+        [FormerlySerializedAs("showAlignmentReference")]
+        public bool showAlignmentGrid = true;
+        [FormerlySerializedAs("alignmentReferenceScale"), Range(0.1f, 4f)]
+        public float alignmentGridScale = 1f;
+        [FormerlySerializedAs("alignmentReferenceOffset")]
+        public Vector2 alignmentGridOffset = Vector2.zero;
+        [FormerlySerializedAs("alignmentReferenceOpacity"), Range(0f, 1f)]
+        public float alignmentGridOpacity = 0.8f;
         [HideInInspector] public float boardSize = 4096f; // Legacy migration value; export sizes itself from content.
         [Min(24f)] public float smallNodeSize = 72f;
         [Min(32f)] public float coreNodeSize = 124f;

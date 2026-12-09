@@ -11,7 +11,7 @@ Clicking **新建天赋树** creates both source assets and immediately opens th
 
 Opening a tree uses **1:1** zoom and returns to the canvas position last viewed for that tree. The position is private to this Unity project and editor user; it does not change or conflict with the shared tree assets. The first open centers on the tree's content (the origin for an empty tree). Use **适应内容** only when you want to see the whole graph at once.
 
-The **对齐参考图** row in the editor toolbar accepts an optional project Texture2D. Use **显示**, **比例**, **透明度**, and **偏移** to align any reference image with authored nodes. The image uses board coordinates and follows pan/zoom; its scale and offset do not move nodes. It is preview-only and is excluded from the generated prefab, JSON, and line sprites. Projects supply reference image files and `.meta` separately; this repository contains only generic editor code.
+In the **对齐网格** toolbar row, turn on **显示** for horizontal, vertical, and crossing diagonal guides. **比例** changes the grid spacing independently of viewport zoom (1.0 gives 164 × 122 canvas units). **透明度** and **偏移** change its appearance and origin. The editor draws the grid as you pan or zoom, with fewer lines when zoomed far out. The prefab, JSON, and baked line sprites exclude the grid.
 
 Large trees use indexed lookups while drawing and selecting, and offscreen curves are skipped. At whole-tree zoom, nodes become compact marks and nearly straight curves use simple lines; zooming in restores full node previews, Bezier shapes, arrows, and editable handles. This changes only the editor preview and leaves the saved graph, layout, and export geometry intact.
 
