@@ -84,30 +84,6 @@ namespace Dragon.UI.TalentTree.Editor
                 });
                 added++;
             }
-            return added + SyncMissingEdges(definition, layout, copyLegacy);
-        }
-
-        public static int SyncMissingEdges(TalentTreeDefinition definition, TalentTreeLayout layout, bool copyLegacy = false)
-        {
-            if (definition == null || layout == null || layout.definition != definition)
-                throw new InvalidOperationException("表现配置未关联当前逻辑配置。");
-            int added = 0;
-            foreach (var edge in definition.edges)
-            {
-                if (layout.FindEdge(edge.fromKey, edge.toKey) != null) continue;
-                var from = layout.FindNode(edge.fromKey);
-                var to = layout.FindNode(edge.toKey);
-                if (from == null || to == null) continue;
-                Vector2 delta = to.position - from.position;
-                layout.edges.Add(new TalentTreeEdgeLayout
-                {
-                    fromKey = edge.fromKey,
-                    toKey = edge.toKey,
-                    fromHandle = copyLegacy ? edge.fromHandle : delta / 3f,
-                    toHandle = copyLegacy ? edge.toHandle : -delta / 3f
-                });
-                added++;
-            }
             return added;
         }
 
@@ -123,8 +99,6 @@ namespace Dragon.UI.TalentTree.Editor
         {
             foreach (var node in definition.nodes)
                 if (node.position != Vector2.zero || node.icon != null) return true;
-            foreach (var edge in definition.edges)
-                if (edge.fromHandle != Vector2.zero || edge.toHandle != Vector2.zero) return true;
             return definition.boardSize != 4096f || definition.smallNodeSize != 72f ||
                    definition.coreNodeSize != 124f || definition.lineWidth != 5f ||
                    definition.smallFrame != null || definition.coreFrame != null ||

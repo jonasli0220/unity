@@ -65,18 +65,14 @@ namespace Dragon.UI.TalentTree.Editor
                 errors.Add("表现配置关联了另一份逻辑配置，请重新选择匹配的资产。");
                 return errors;
             }
-            if (layout.nodes == null || layout.edges == null)
+            if (layout.nodes == null)
             {
-                errors.Add("表现配置缺少节点或连线布局列表。");
+                errors.Add("表现配置缺少节点布局列表。");
                 return errors;
             }
-            if (!IsFinite(layout.smallNodeSize) || !IsFinite(layout.coreNodeSize) || !IsFinite(layout.lineWidth) ||
-                !IsFinite(layout.activeLineWidthMultiplier) || layout.smallNodeSize < 24f ||
-                layout.coreNodeSize < 32f || layout.lineWidth < 1f || layout.activeLineWidthMultiplier < 0.1f)
-                errors.Add("节点尺寸或线宽无效或低于允许值。");
-            if (layout.lineTextureResolution < TalentTreeLineResolution.Full ||
-                layout.lineTextureResolution > TalentTreeLineResolution.Quarter)
-                errors.Add("线条导出分辨率无效，请选择原尺寸、1/2 或 1/4。");
+            if (!IsFinite(layout.smallNodeSize) || !IsFinite(layout.coreNodeSize) ||
+                layout.smallNodeSize < 24f || layout.coreNodeSize < 32f)
+                errors.Add("节点尺寸无效或低于允许值。");
             if (layout.guideMode < TalentTreeGuideMode.SixSectors ||
                 layout.guideMode > TalentTreeGuideMode.Horizontal1080)
                 errors.Add("辅助线模式无效，请选择横向 1080 或六片区。");
@@ -98,20 +94,8 @@ namespace Dragon.UI.TalentTree.Editor
                 if (!IsFinite(visual.position)) errors.Add("节点 " + node.id + " 的坐标无效。");
             }
             if (missingNodes.Count > 0)
-                errors.Add("表现配置缺少 " + missingNodes.Count + " 个节点位置（例如 ID " + missingNodes[0] + "），请点击“补齐位置和曲线”。");
+                errors.Add("表现配置缺少 " + missingNodes.Count + " 个节点位置（例如 ID " + missingNodes[0] + "），请点击“补齐节点位置”。");
 
-            var edgeKeys = new HashSet<string>();
-            foreach (var edge in layout.edges)
-            {
-                if (edge == null || string.IsNullOrEmpty(edge.fromKey) || string.IsNullOrEmpty(edge.toKey) ||
-                    !edgeKeys.Add(EdgeKey(edge.fromKey, edge.toKey)))
-                    errors.Add("表现配置存在重复或缺失的连线键。");
-                else if (!IsFinite(edge.fromHandle) || !IsFinite(edge.toHandle))
-                    errors.Add("连线 " + edge.fromKey + "→" + edge.toKey + " 的贝塞尔控制点无效。");
-            }
-            int missingEdges = definition.edges.Count(edge => !edgeKeys.Contains(EdgeKey(edge.fromKey, edge.toKey)));
-            if (missingEdges > 0)
-                errors.Add("表现配置缺少 " + missingEdges + " 条曲线记录，请点击“补齐位置和曲线”。");
             if (errors.Count == 0)
             {
                 try { TalentTreeBoundsUtility.CalculateHorizontal(definition, layout); }

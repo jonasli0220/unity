@@ -22,10 +22,6 @@ namespace Dragon.UI.TalentTree.Editor
     {
         public string fromKey;
         public string toKey;
-        [HideInInspector]
-        public Vector2 fromHandle;
-        [HideInInspector]
-        public Vector2 toHandle;
     }
 
     public sealed class TalentTreeDefinition : ScriptableObject

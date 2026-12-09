@@ -20,8 +20,6 @@ namespace Dragon.UI.TalentTree.Editor
         private const float AlignmentGridCellHeight = 122f;
         private const float MinGridSpacingOnScreen = 24f;
         private const int DefinitionPickerId = 0x54414C54;
-        private static readonly string[] LineTextureResolutionLabels =
-            { "原尺寸（100%）", "半尺寸（50%）", "四分之一（25%）" };
         private static readonly string[] GuideModeLabels = { "六片区", "横向 1080" };
         private static string LastDefinitionGuidKey => "Dragon.TalentTree.LastDefinitionGuid." + Application.dataPath;
         private TalentTreeDefinition definition;
@@ -43,7 +41,6 @@ namespace Dragon.UI.TalentTree.Editor
         private bool marqueeAdditive;
         private bool rightPanning;
         private bool draggingNode;
-        private int draggingHandle;
         private int dragUndoGroup = -1;
         private string layoutPalettePressKey;
         private Vector2 layoutPalettePressPosition;
@@ -51,8 +48,6 @@ namespace Dragon.UI.TalentTree.Editor
         private readonly Dictionary<Sprite, Texture> iconCache = new Dictionary<Sprite, Texture>();
         private readonly Dictionary<string, TalentTreeAuthorNode> nodeLookup = new Dictionary<string, TalentTreeAuthorNode>();
         private readonly Dictionary<string, TalentTreeNodeLayout> nodeLayoutLookup = new Dictionary<string, TalentTreeNodeLayout>();
-        private readonly Dictionary<(string, string), TalentTreeEdgeLayout> edgeLayoutLookup =
-            new Dictionary<(string, string), TalentTreeEdgeLayout>();
 
         [MenuItem("Tools/UI/Talent Tree/Open", false, 2330)]
         public static void Open()
@@ -303,7 +298,6 @@ namespace Dragon.UI.TalentTree.Editor
         {
             nodeLookup.Clear();
             nodeLayoutLookup.Clear();
-            edgeLayoutLookup.Clear();
             if (definition != null && definition.nodes != null)
                 foreach (var node in definition.nodes)
                     if (node != null && !string.IsNullOrEmpty(node.key)) nodeLookup[node.key] = node;
@@ -311,10 +305,6 @@ namespace Dragon.UI.TalentTree.Editor
             if (layout.nodes != null)
                 foreach (var visual in layout.nodes)
                     if (visual != null && !string.IsNullOrEmpty(visual.key)) nodeLayoutLookup[visual.key] = visual;
-            if (layout.edges != null)
-                foreach (var visual in layout.edges)
-                    if (visual != null && visual.fromKey != null && visual.toKey != null)
-                        edgeLayoutLookup[(visual.fromKey, visual.toKey)] = visual;
         }
 
         private TalentTreeAuthorNode FindNodeFast(string key) =>
@@ -322,9 +312,6 @@ namespace Dragon.UI.TalentTree.Editor
 
         private TalentTreeNodeLayout FindNodeLayoutFast(string key) =>
             key != null && nodeLayoutLookup.TryGetValue(key, out var visual) ? visual : null;
-
-        private TalentTreeEdgeLayout FindEdgeLayoutFast(string fromKey, string toKey) =>
-            edgeLayoutLookup.TryGetValue((fromKey, toKey), out var visual) ? visual : null;
 
         private void DrawToolbar()
         {
@@ -355,7 +342,7 @@ namespace Dragon.UI.TalentTree.Editor
                             if (GUILayout.Button("创建表现配置", EditorStyles.toolbarButton, GUILayout.Width(96))) CreateLayout();
                         }
                         else if (HasMissingLayoutEntries() &&
-                                 GUILayout.Button(new GUIContent("补齐位置和曲线", "给旧节点和连线补上缺失的外观记录"),
+                                 GUILayout.Button(new GUIContent("补齐节点位置", "补上缺失的节点位置记录"),
                                      EditorStyles.toolbarButton, GUILayout.Width(110))) SyncLayout();
                     }
                     GUILayout.FlexibleSpace();
@@ -445,7 +432,7 @@ namespace Dragon.UI.TalentTree.Editor
                 if (GUILayout.Button("新增核心节点", GUILayout.Height(36))) AddNode(TalentNodeType.Core);
             }
             if (layout == null)
-                GUILayout.Label("创建表现配置后即可摆放节点、编辑图标和曲线。", EditorStyles.wordWrappedMiniLabel);
+                GUILayout.Label("创建表现配置后即可摆放节点和编辑图标。", EditorStyles.wordWrappedMiniLabel);
             else if (definition != null)
             {
                 int shown = 0;
@@ -538,7 +525,7 @@ namespace Dragon.UI.TalentTree.Editor
             var visual = layout != null ? layout.FindNode(node.key) : null;
             if (visual == null)
             {
-                EditorGUILayout.HelpBox("这个节点还没有位置记录。可直接拖动摆放；若有多处缺失，点击“补齐位置和曲线”。", MessageType.Info);
+                EditorGUILayout.HelpBox("这个节点还没有位置记录。可直接拖动摆放；若有多处缺失，点击“补齐节点位置”。", MessageType.Info);
             }
             else
             {
@@ -573,33 +560,6 @@ namespace Dragon.UI.TalentTree.Editor
             var from = definition.FindNode(edge.fromKey);
             var to = definition.FindNode(edge.toKey);
             GUILayout.Label((from != null ? from.id.ToString() : "?") + " → " + (to != null ? to.id.ToString() : "?"));
-            var visual = layout != null ? layout.FindEdge(edge.fromKey, edge.toKey) : null;
-            if (visual == null)
-                EditorGUILayout.HelpBox("拖动黄色控制柄会自动创建这条连线的曲线配置。", MessageType.Info);
-            else
-            {
-                Vector2 fromHandle = EditorGUILayout.Vector2Field("起点控制柄", visual.fromHandle);
-                Vector2 toHandle = EditorGUILayout.Vector2Field("终点控制柄", visual.toHandle);
-                if (fromHandle != visual.fromHandle || toHandle != visual.toHandle)
-                {
-                    int group = BeginUndoGroup("调整天赋曲线");
-                    Undo.RecordObject(layout, "调整天赋曲线");
-                    visual.fromHandle = fromHandle;
-                    visual.toHandle = toHandle;
-                    EditorUtility.SetDirty(layout);
-                    EndUndoGroup(group);
-                }
-                if (GUILayout.Button("重置为直线") && from != null && to != null)
-                {
-                    int group = BeginUndoGroup("重置天赋曲线");
-                    Undo.RecordObject(layout, "重置天赋曲线");
-                    Vector2 delta = NodePosition(to) - NodePosition(from);
-                    visual.fromHandle = delta / 3f;
-                    visual.toHandle = -delta / 3f;
-                    EditorUtility.SetDirty(layout);
-                    EndUndoGroup(group);
-                }
-            }
             GUILayout.Space(8);
             if (GUILayout.Button("删除连线")) DeleteSelection();
         }
@@ -610,19 +570,14 @@ namespace Dragon.UI.TalentTree.Editor
             GUILayout.Label("节点 " + definition.nodes.Count + "，前置连线 " + definition.edges.Count, EditorStyles.wordWrappedMiniLabel);
             if (layout == null)
             {
-                EditorGUILayout.HelpBox("请先创建 UI 表现配置。旧树的坐标和曲线会在创建时迁移。", MessageType.Info);
+                EditorGUILayout.HelpBox("请先创建 UI 表现配置。旧树的坐标和图标会在创建时迁移。", MessageType.Info);
                 return;
             }
             GUILayout.Label("画布样式", EditorStyles.boldLabel);
             float smallSize = EditorGUILayout.FloatField("小节点尺寸", layout.smallNodeSize);
             float coreSize = EditorGUILayout.FloatField("核心节点尺寸", layout.coreNodeSize);
-            float lineWidth = EditorGUILayout.FloatField("线宽", layout.lineWidth);
-            Color lineColor = EditorGUILayout.ColorField("线条颜色", layout.lineColor);
-            float activeLineWidthMultiplier = EditorGUILayout.FloatField("激活线宽倍率", layout.activeLineWidthMultiplier);
-            Color activeLineColor = EditorGUILayout.ColorField("激活线颜色", layout.activeLineColor);
-            var lineTextureResolution = (TalentTreeLineResolution)EditorGUILayout.Popup("线条导出分辨率",
-                (int)layout.lineTextureResolution, LineTextureResolutionLabels);
-            GUILayout.Label("仅改变导出图片像素；画布坐标、显示尺寸和线宽不变。", EditorStyles.wordWrappedMiniLabel);
+            float lineWidth = EditorGUILayout.FloatField("预览线宽", layout.lineWidth);
+            Color lineColor = EditorGUILayout.ColorField("预览线色", layout.lineColor);
             Color smallColor = EditorGUILayout.ColorField("小节点底色", layout.smallFillColor);
             Color coreColor = EditorGUILayout.ColorField("核心节点底色", layout.coreFillColor);
             Color rimColor = EditorGUILayout.ColorField("节点边框", layout.nodeRimColor);
@@ -630,8 +585,6 @@ namespace Dragon.UI.TalentTree.Editor
             Sprite coreFrame = (Sprite)EditorGUILayout.ObjectField("核心节点外框", layout.coreFrame, typeof(Sprite), false);
             if (smallSize != layout.smallNodeSize || coreSize != layout.coreNodeSize ||
                 lineWidth != layout.lineWidth || lineColor != layout.lineColor ||
-                activeLineWidthMultiplier != layout.activeLineWidthMultiplier || activeLineColor != layout.activeLineColor ||
-                lineTextureResolution != layout.lineTextureResolution ||
                 smallColor != layout.smallFillColor ||
                 coreColor != layout.coreFillColor || rimColor != layout.nodeRimColor || smallFrame != layout.smallFrame || coreFrame != layout.coreFrame)
             {
@@ -641,9 +594,6 @@ namespace Dragon.UI.TalentTree.Editor
                 layout.coreNodeSize = Mathf.Max(32f, coreSize);
                 layout.lineWidth = Mathf.Max(1f, lineWidth);
                 layout.lineColor = lineColor;
-                layout.activeLineWidthMultiplier = Mathf.Max(0.1f, activeLineWidthMultiplier);
-                layout.activeLineColor = activeLineColor;
-                layout.lineTextureResolution = lineTextureResolution;
                 layout.smallFillColor = smallColor;
                 layout.coreFillColor = coreColor;
                 layout.nodeRimColor = rimColor;
@@ -812,35 +762,23 @@ namespace Dragon.UI.TalentTree.Editor
                 var from = FindNodeFast(edge.fromKey);
                 var to = FindNodeFast(edge.toKey);
                 if (from == null || to == null) continue;
-                EdgeHandles(edge, out var fromHandle, out var toHandle);
-                Vector2 fromPosition = NodePosition(from);
-                Vector2 toPosition = NodePosition(to);
-                Vector2 p0 = BoardToCanvas(fromPosition, canvas);
-                Vector2 p1 = BoardToCanvas(fromPosition + fromHandle, canvas);
-                Vector2 p2 = BoardToCanvas(toPosition + toHandle, canvas);
-                Vector2 p3 = BoardToCanvas(toPosition, canvas);
-                if (!CurveVisible(canvas, p0, p1, p2, p3)) continue;
-                Color tint = i == selectedEdge ? Color.yellow : LineColor;
-                bool overview = zoom < 0.2f && i != selectedEdge;
-                if (overview && HandleUtility.DistancePointToLineSegment(p1, p0, p3) < 2f &&
-                    HandleUtility.DistancePointToLineSegment(p2, p0, p3) < 2f)
-                {
-                    Handles.color = tint;
-                    Handles.DrawLine(p0, p3);
-                }
-                else Handles.DrawBezier(p0, p3, p1, p2, tint, null, Mathf.Max(1f, LineWidth * zoom));
-                if (overview) continue;
-                Vector2 tip = Bezier(p0, p1, p2, p3, 0.84f);
-                Vector2 tangent = (Bezier(p0, p1, p2, p3, 0.86f) - Bezier(p0, p1, p2, p3, 0.82f)).normalized;
-                Vector2 normal = new Vector2(-tangent.y, tangent.x);
-                Handles.color = tint;
-                Handles.DrawAAConvexPolygon(tip + tangent * 7f, tip - tangent * 5f + normal * 4f, tip - tangent * 5f - normal * 4f);
-                if (i != selectedEdge) continue;
-                Handles.color = new Color(1f, 0.85f, 0.3f);
-                Handles.DrawDottedLine(p0, p1, 4f);
-                Handles.DrawDottedLine(p3, p2, 4f);
-                Handles.DrawSolidDisc(p1, Vector3.forward, 6f);
-                Handles.DrawSolidDisc(p2, Vector3.forward, 6f);
+
+                Vector2 start = BoardToCanvas(NodePosition(from), canvas);
+                Vector2 end = BoardToCanvas(NodePosition(to), canvas);
+                if (Mathf.Max(start.x, end.x) < 0f || Mathf.Max(start.y, end.y) < 0f ||
+                    Mathf.Min(start.x, end.x) > canvas.width || Mathf.Min(start.y, end.y) > canvas.height) continue;
+
+                Handles.color = i == selectedEdge ? Color.yellow : LineColor;
+                Handles.DrawLine(start, end, Mathf.Max(1f, LineWidth * zoom));
+                if (zoom < 0.2f && i != selectedEdge) continue;
+
+                Vector2 delta = end - start;
+                if (delta.sqrMagnitude < 1f) continue;
+                Vector2 direction = delta.normalized;
+                Vector2 normal = new Vector2(-direction.y, direction.x);
+                Vector2 tip = Vector2.Lerp(start, end, 0.84f);
+                Handles.DrawAAConvexPolygon(tip + direction * 7f,
+                    tip - direction * 5f + normal * 4f, tip - direction * 5f - normal * 4f);
             }
         }
 
@@ -947,19 +885,6 @@ namespace Dragon.UI.TalentTree.Editor
                     if (target != null) AddEdge(pendingSourceKey, target.key);
                     pendingSourceKey = null; e.Use(); Repaint(); return;
                 }
-                if (layout != null && selectedEdge >= 0 && selectedEdge < definition.edges.Count)
-                {
-                    var edge = definition.edges[selectedEdge];
-                    var from = definition.FindNode(edge.fromKey);
-                    var to = definition.FindNode(edge.toKey);
-                    if (from != null && to != null)
-                    {
-                        EdgeHandles(edge, out var fromHandle, out var toHandle);
-                        if (Vector2.Distance(local, BoardToCanvas(NodePosition(from) + fromHandle, localRect)) < 12f) draggingHandle = 1;
-                        else if (Vector2.Distance(local, BoardToCanvas(NodePosition(to) + toHandle, localRect)) < 12f) draggingHandle = 2;
-                        if (draggingHandle != 0) { e.Use(); return; }
-                    }
-                }
                 var node = HitNode(local, localRect);
                 if (node != null)
                 {
@@ -1016,45 +941,24 @@ namespace Dragon.UI.TalentTree.Editor
                     UpdateMarqueeSelection(new Rect(0, 0, rect.width, rect.height));
                     e.Use(); Repaint(); return;
                 }
-                if (e.button == 0 && (draggingNode || draggingHandle != 0))
+                if (e.button == 0 && draggingNode)
                 {
                     var localRect = new Rect(0, 0, rect.width, rect.height);
                     Vector2 world = CanvasToBoard(e.mousePosition - rect.position, localRect);
-                    if (draggingNode)
+                    Vector2 delta = world - nodeDragStartBoard;
+                    if (delta.sqrMagnitude < 0.0001f) { e.Use(); return; }
+                    StartDragUndo(selectedNodeKeys.Count > 1 ? "移动天赋节点组" : "移动天赋节点");
+                    foreach (var selectedNode in definition.nodes)
                     {
-                        Vector2 delta = world - nodeDragStartBoard;
-                        if (delta.sqrMagnitude < 0.0001f) { e.Use(); return; }
-                        StartDragUndo(selectedNodeKeys.Count > 1 ? "移动天赋节点组" : "移动天赋节点");
-                        foreach (var selectedNode in definition.nodes)
+                        if (!nodeDragStartPositions.TryGetValue(selectedNode.key, out var start)) continue;
+                        var visual = FindNodeLayoutFast(selectedNode.key);
+                        if (visual == null)
                         {
-                            if (!nodeDragStartPositions.TryGetValue(selectedNode.key, out var start)) continue;
-                            var visual = FindNodeLayoutFast(selectedNode.key);
-                            if (visual == null)
-                            {
-                                visual = new TalentTreeNodeLayout { key = selectedNode.key, position = start };
-                                layout.nodes.Add(visual);
-                                nodeLayoutLookup[selectedNode.key] = visual;
-                            }
-                            visual.position = start + delta;
+                            visual = new TalentTreeNodeLayout { key = selectedNode.key, position = start };
+                            layout.nodes.Add(visual);
+                            nodeLayoutLookup[selectedNode.key] = visual;
                         }
-                    }
-                    else if (selectedEdge >= 0 && selectedEdge < definition.edges.Count)
-                    {
-                        var edge = definition.edges[selectedEdge];
-                        var endpoint = definition.FindNode(draggingHandle == 1 ? edge.fromKey : edge.toKey);
-                        if (endpoint != null)
-                        {
-                            EdgeHandles(edge, out var fromHandle, out var toHandle);
-                            Vector2 handle = world - NodePosition(endpoint);
-                            Vector2 current = draggingHandle == 1 ? fromHandle : toHandle;
-                            if ((handle - current).sqrMagnitude >= 0.0001f)
-                            {
-                                StartDragUndo("调整天赋曲线");
-                                var visual = TalentTreeGraphEdit.EnsureEdgeLayout(definition, layout, edge);
-                                if (draggingHandle == 1) visual.fromHandle = handle;
-                                else visual.toHandle = handle;
-                            }
-                        }
+                        visual.position = start + delta;
                     }
                     EditorUtility.SetDirty(layout); e.Use(); Repaint(); return;
                 }
@@ -1082,10 +986,10 @@ namespace Dragon.UI.TalentTree.Editor
                     marqueeBaseSelection.Clear();
                     e.Use(); Repaint(); return;
                 }
-                if (e.button == 0 && (draggingNode || draggingHandle != 0))
+                if (e.button == 0 && draggingNode)
                 {
                     FinishDragUndo();
-                    draggingNode = false; draggingHandle = 0; nodeDragStartPositions.Clear(); e.Use(); return;
+                    draggingNode = false; nodeDragStartPositions.Clear(); e.Use(); return;
                 }
             }
         }
@@ -1164,7 +1068,7 @@ namespace Dragon.UI.TalentTree.Editor
                 menu.AddItem(new GUIContent("添加核心节点"), false, () => AddNode(TalentNodeType.Core, world));
             }
             if (HasMissingLayoutEntries())
-                menu.AddItem(new GUIContent("补齐位置和曲线"), false, SyncLayout);
+                menu.AddItem(new GUIContent("补齐节点位置"), false, SyncLayout);
             menu.ShowAsContext();
         }
 
@@ -1201,7 +1105,6 @@ namespace Dragon.UI.TalentTree.Editor
             if (definition.edges.Exists(edge => edge.fromKey == fromKey && edge.toKey == toKey)) { status = "这条连线已存在"; return; }
             int group = BeginUndoGroup("连接天赋节点");
             Undo.RecordObject(definition, "连接天赋节点");
-            if (layout != null) Undo.RecordObject(layout, "连接天赋节点");
             var edge = new TalentTreeAuthorEdge { fromKey = fromKey, toKey = toKey };
             definition.edges.Add(edge);
             var errors = TalentTreeValidator.Validate(definition);
@@ -1212,14 +1115,9 @@ namespace Dragon.UI.TalentTree.Editor
             }
             else
             {
-                if (layout != null)
-                {
-                    TalentTreeGraphEdit.EnsureEdgeLayout(definition, layout, edge);
-                    EditorUtility.SetDirty(layout);
-                }
                 selectedEdge = definition.edges.Count - 1;
                 selectedNodeKeys.Clear(); selectedNodeKey = null;
-                status = "已连接 " + from.id + " → " + to.id + "，可调整曲线";
+                status = "已连接 " + from.id + " → " + to.id;
             }
             EditorUtility.SetDirty(definition);
             EndUndoGroup(group);
@@ -1255,23 +1153,22 @@ namespace Dragon.UI.TalentTree.Editor
             if (selectedNodeKeys.Count > 0)
             {
                 Undo.RecordObject(definition, selectedNodeKeys.Count > 1 ? "删除天赋节点组" : "删除天赋节点");
-                if (layout != null) Undo.RecordObject(layout, "删除天赋节点与曲线");
+                if (layout != null) Undo.RecordObject(layout, "删除天赋节点位置");
                 int removed = TalentTreeGraphEdit.DeleteNodes(definition, layout, selectedNodeKeys);
                 if (selectedNodeKeys.Contains(pendingSourceKey)) pendingSourceKey = null;
                 selectedNodeKeys.Clear();
                 selectedNodeKey = null;
                 selectedEdge = -1;
+                if (layout != null) EditorUtility.SetDirty(layout);
                 status = "已删除 " + removed + " 个节点，并连接其前后节点";
             }
             else if (selectedEdge >= 0 && selectedEdge < definition.edges.Count)
             {
                 Undo.RecordObject(definition, "删除天赋连线");
-                if (layout != null) Undo.RecordObject(layout, "删除天赋曲线");
-                TalentTreeGraphEdit.DeleteEdge(definition, layout, selectedEdge);
+                definition.edges.RemoveAt(selectedEdge);
                 selectedEdge = -1;
             }
             EditorUtility.SetDirty(definition);
-            if (layout != null) EditorUtility.SetDirty(layout);
             EndUndoGroup(group);
             Repaint();
         }
@@ -1332,7 +1229,7 @@ namespace Dragon.UI.TalentTree.Editor
                 layout = TalentTreeLayoutUtility.Create(definition);
                 ClearSelection();
                 FitContent();
-                status = "已创建表现配置，旧坐标与曲线已尽可能迁移";
+                status = "已创建表现配置，旧坐标与图标已尽可能迁移";
                 Repaint();
             }
             catch (Exception exception)
@@ -1352,25 +1249,22 @@ namespace Dragon.UI.TalentTree.Editor
                 return;
             }
             if (layout.definition != definition) { status = "表现配置未关联当前逻辑配置"; return; }
-            int group = BeginUndoGroup("补齐天赋位置和曲线");
-            Undo.RecordObject(layout, "补齐天赋位置和曲线");
+            int group = BeginUndoGroup("补齐天赋节点位置");
+            Undo.RecordObject(layout, "补齐天赋节点位置");
             int added = TalentTreeLayoutUtility.SyncMissingEntries(definition, layout);
             if (added > 0) EditorUtility.SetDirty(layout);
             EndUndoGroup(group);
-            status = added > 0 ? "已补齐 " + added + " 条位置或曲线记录" : "没有缺失的位置或曲线记录";
+            status = added > 0 ? "已补齐 " + added + " 个节点位置" : "没有缺失的节点位置";
             Repaint();
         }
 
         private bool HasMissingLayoutEntries()
         {
             if (definition == null || layout == null || layout.definition != definition) return false;
-            if (definition.nodes == null || definition.edges == null || layout.nodes == null || layout.edges == null)
+            if (definition.nodes == null || layout.nodes == null)
                 return false;
             foreach (var node in definition.nodes)
                 if (node != null && FindNodeLayoutFast(node.key) == null) return true;
-            foreach (var edge in definition.edges)
-                if (edge != null && edge.fromKey != null && edge.toKey != null &&
-                    FindEdgeLayoutFast(edge.fromKey, edge.toKey) == null) return true;
             return false;
         }
 
@@ -1388,7 +1282,6 @@ namespace Dragon.UI.TalentTree.Editor
                 layout.nodes.Add(visual);
             }
             visual.position = position;
-            TalentTreeLayoutUtility.SyncMissingEdges(definition, layout);
             EditorUtility.SetDirty(layout);
             EndUndoGroup(group);
             SelectSingleNode(key);
@@ -1404,7 +1297,6 @@ namespace Dragon.UI.TalentTree.Editor
             selectedEdge = -1;
             pendingSourceKey = null;
             draggingNode = false;
-            draggingHandle = 0;
             nodeDragStartPositions.Clear();
             marqueeActive = false;
             marqueeBaseSelection.Clear();
@@ -1446,28 +1338,6 @@ namespace Dragon.UI.TalentTree.Editor
             return visual != null ? visual.icon : layout == null ? node.icon : null;
         }
 
-        private void EdgeHandles(TalentTreeAuthorEdge edge, out Vector2 fromHandle, out Vector2 toHandle)
-        {
-            var visual = FindEdgeLayoutFast(edge.fromKey, edge.toKey);
-            if (visual != null)
-            {
-                fromHandle = visual.fromHandle;
-                toHandle = visual.toHandle;
-                return;
-            }
-            if (layout == null && (edge.fromHandle != Vector2.zero || edge.toHandle != Vector2.zero))
-            {
-                fromHandle = edge.fromHandle;
-                toHandle = edge.toHandle;
-                return;
-            }
-            var from = FindNodeFast(edge.fromKey);
-            var to = FindNodeFast(edge.toKey);
-            Vector2 delta = from != null && to != null ? NodePosition(to) - NodePosition(from) : Vector2.zero;
-            fromHandle = delta / 3f;
-            toHandle = -delta / 3f;
-        }
-
         private TalentTreeAuthorNode HitNode(Vector2 point, Rect canvas)
         {
             for (int i = definition.nodes.Count - 1; i >= 0; i--)
@@ -1489,34 +1359,12 @@ namespace Dragon.UI.TalentTree.Editor
                 var from = FindNodeFast(edge.fromKey);
                 var to = FindNodeFast(edge.toKey);
                 if (from == null || to == null) continue;
-                EdgeHandles(edge, out var fromHandle, out var toHandle);
-                Vector2 fromPosition = NodePosition(from);
-                Vector2 toPosition = NodePosition(to);
-                Vector2 p0 = BoardToCanvas(fromPosition, canvas);
-                Vector2 p1 = BoardToCanvas(fromPosition + fromHandle, canvas);
-                Vector2 p2 = BoardToCanvas(toPosition + toHandle, canvas);
-                Vector2 p3 = BoardToCanvas(toPosition, canvas);
-                if (!CurveNearPoint(point, best, p0, p1, p2, p3)) continue;
-                Vector2 previous = p0;
-                for (int step = 1; step <= 20; step++)
-                {
-                    Vector2 current = Bezier(p0, p1, p2, p3, step / 20f);
-                    float distance = HandleUtility.DistancePointToLineSegment(point, previous, current);
-                    if (distance < best) { best = distance; result = i; }
-                    previous = current;
-                }
+                Vector2 start = BoardToCanvas(NodePosition(from), canvas);
+                Vector2 end = BoardToCanvas(NodePosition(to), canvas);
+                float distance = HandleUtility.DistancePointToLineSegment(point, start, end);
+                if (distance < best) { best = distance; result = i; }
             }
             return result;
-        }
-
-        private static bool CurveNearPoint(Vector2 point, float margin, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
-        {
-            float minX = Mathf.Min(p0.x, Mathf.Min(p1.x, Mathf.Min(p2.x, p3.x)));
-            float maxX = Mathf.Max(p0.x, Mathf.Max(p1.x, Mathf.Max(p2.x, p3.x)));
-            float minY = Mathf.Min(p0.y, Mathf.Min(p1.y, Mathf.Min(p2.y, p3.y)));
-            float maxY = Mathf.Max(p0.y, Mathf.Max(p1.y, Mathf.Max(p2.y, p3.y)));
-            return point.x >= minX - margin && point.x <= maxX + margin &&
-                   point.y >= minY - margin && point.y <= maxY + margin;
         }
 
         private Vector2 BoardToCanvas(Vector2 world, Rect canvas) => canvas.center + pan + new Vector2(world.x, -world.y) * zoom;
@@ -1546,20 +1394,6 @@ namespace Dragon.UI.TalentTree.Editor
         {
             Vector2 value = (point - canvas.center - pan) / zoom;
             return new Vector2(value.x, -value.y);
-        }
-        private static Vector2 Bezier(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float t)
-        {
-            float u = 1f - t;
-            return u * u * u * p0 + 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t * p3;
-        }
-
-        private static bool CurveVisible(Rect canvas, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
-        {
-            float minX = Mathf.Min(p0.x, Mathf.Min(p1.x, Mathf.Min(p2.x, p3.x)));
-            float maxX = Mathf.Max(p0.x, Mathf.Max(p1.x, Mathf.Max(p2.x, p3.x)));
-            float minY = Mathf.Min(p0.y, Mathf.Min(p1.y, Mathf.Min(p2.y, p3.y)));
-            float maxY = Mathf.Max(p0.y, Mathf.Max(p1.y, Mathf.Max(p2.y, p3.y)));
-            return maxX >= 0 && maxY >= 0 && minX <= canvas.width && minY <= canvas.height;
         }
     }
 }

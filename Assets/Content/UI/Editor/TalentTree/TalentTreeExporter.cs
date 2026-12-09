@@ -6,17 +6,18 @@ using System.Text;
 using Dragon.UI.TalentTree;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace Dragon.UI.TalentTree.Editor
 {
     internal static class TalentTreeExporter
     {
+        internal const int ExportVersion = 8;
+        internal const string LinePrefabPath = "Assets/Content/UI/Prefab/idle_talent_tree/c_idle_talent_line.prefab";
         private const string OutputFolder = "Assets/Content/UI/Prefab/talent_tree";
 
         [Serializable] private sealed class ExportDocument
         {
-            public int version = 6;
+            public int version = ExportVersion;
             public string sourceGuid;
             public string layoutGuid;
             public string name;
@@ -25,8 +26,12 @@ namespace Dragon.UI.TalentTree.Editor
             public Vector2 contentCenter;
             public ExportNode[] nodes;
             public ExportEdge[] edges;
-            public ExportTile[] inactiveTiles;
-            public string[] generatedAssets;
+            public string linePrefabPath;
+        }
+
+        [Serializable] private sealed class OutputOwner
+        {
+            public string sourceGuid;
         }
 
         [Serializable] private sealed class ExportNode
@@ -43,22 +48,6 @@ namespace Dragon.UI.TalentTree.Editor
         {
             public int fromId;
             public int toId;
-            public Vector2 fromHandle;
-            public Vector2 toHandle;
-            public Vector2 activePosition;
-            public Vector2 activeSize;
-            public string activeAtlasPath;
-            public string activeSpriteName;
-            public float activePixelsPerUnit;
-        }
-
-        [Serializable] private sealed class ExportTile
-        {
-            public int x;
-            public int y;
-            public Vector2 position;
-            public Vector2 size;
-            public string assetPath;
         }
 
         [MenuItem("Tools/UI/Talent Tree/Export Selected Tree", false, 2336)]
@@ -77,6 +66,16 @@ namespace Dragon.UI.TalentTree.Editor
         {
             var errors = TalentTreeValidator.Validate(definition, layout);
             if (errors.Count > 0) { message = string.Join("\n", errors); return false; }
+            if (definition.edges.Count > 0)
+            {
+                var linePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LinePrefabPath);
+                if (linePrefab == null || !(linePrefab.transform is RectTransform) ||
+                    linePrefab.transform.Find("root/bg") == null || linePrefab.transform.Find("root/active") == null)
+                {
+                    message = "连线 Prefab 缺少 RectTransform、root/bg 或 root/active，请检查：" + LinePrefabPath;
+                    return false;
+                }
+            }
             string sourcePath = AssetDatabase.GetAssetPath(definition);
             string layoutPath = AssetDatabase.GetAssetPath(layout);
             if (string.IsNullOrEmpty(sourcePath) || string.IsNullOrEmpty(layoutPath))
@@ -91,21 +90,21 @@ namespace Dragon.UI.TalentTree.Editor
                 AssetDatabase.CreateFolder("Assets/Content/UI/Prefab", "talent_tree");
             string prefabPath = OutputFolder + "/" + name + ".prefab";
             string jsonPath = OutputFolder + "/" + name + ".json";
-            if (!CheckExistingOutputs(prefabPath, jsonPath, sourceGuid, out ExportDocument previous,
-                out message)) return false;
+            if (!CheckExistingOutputs(prefabPath, jsonPath, sourceGuid, out message)) return false;
 
             TalentTreeContentBounds bounds;
-            try { bounds = TalentTreeBoundsUtility.CalculateHorizontal(definition, layout); }
+            try
+            {
+                bounds = TalentTreeBoundsUtility.CalculateHorizontal(definition, layout);
+            }
             catch (Exception exception) { message = "无法计算导出范围：" + exception.Message; return false; }
 
             var orderedNodes = definition.nodes.OrderBy(node => node.id).ToArray();
             var nodeByKey = orderedNodes.ToDictionary(node => node.key);
             var nodeLayoutsByKey = layout.nodes.ToDictionary(node => node.key);
-            var edgeLayoutsByKey = layout.edges.ToDictionary(edge => (edge.fromKey, edge.toKey));
             var orderedEdges = definition.edges.OrderBy(edge => nodeByKey[edge.fromKey].id).ThenBy(edge => nodeByKey[edge.toKey].id).ToArray();
             var exportNodes = new ExportNode[orderedNodes.Length];
             var exportEdges = new ExportEdge[orderedEdges.Length];
-            var bakeCurves = new TalentTreeBakeCurve[orderedEdges.Length];
             var prerequisitesByKey = new Dictionary<string, List<int>>();
             foreach (var edge in orderedEdges)
             {
@@ -128,50 +127,34 @@ namespace Dragon.UI.TalentTree.Editor
             for (int i = 0; i < orderedEdges.Length; i++)
             {
                 var edge = orderedEdges[i];
-                var visual = edgeLayoutsByKey[(edge.fromKey, edge.toKey)];
-                int fromId = nodeByKey[edge.fromKey].id;
-                int toId = nodeByKey[edge.toKey].id;
-                exportEdges[i] = new ExportEdge { fromId = fromId, toId = toId, fromHandle = visual.fromHandle, toHandle = visual.toHandle };
-                bakeCurves[i] = new TalentTreeBakeCurve(fromId, toId,
-                    nodeLayoutsByKey[edge.fromKey].position, nodeLayoutsByKey[edge.toKey].position,
-                    visual.fromHandle, visual.toHandle);
+                exportEdges[i] = new ExportEdge
+                {
+                    fromId = nodeByKey[edge.fromKey].id,
+                    toId = nodeByKey[edge.toKey].id
+                };
             }
 
             GameObject root = null;
             try
             {
-                string assetFolder = OutputFolder + "/" + name + "_Sprites";
-                var baked = TalentTreeSpriteBaker.Bake(bakeCurves, layout, assetFolder);
-                var bakedEdges = baked.edges.ToDictionary(edge => (edge.fromId, edge.toId));
-                foreach (var edge in exportEdges)
+                var document = new ExportDocument
                 {
-                    var image = bakedEdges[(edge.fromId, edge.toId)];
-                    edge.activePosition = image.position;
-                    edge.activeSize = image.size;
-                    edge.activeAtlasPath = image.atlasPath;
-                    edge.activeSpriteName = image.spriteName;
-                    edge.activePixelsPerUnit = image.pixelsPerUnit;
-                }
-                var document = new ExportDocument { sourceGuid = sourceGuid, layoutGuid = layoutGuid,
-                    name = name, boardSize = Mathf.Max(bounds.Size.x, bounds.Size.y),
+                    sourceGuid = sourceGuid, layoutGuid = layoutGuid, name = name,
+                    boardSize = Mathf.Max(bounds.Size.x, bounds.Size.y),
                     contentSize = bounds.Size, contentCenter = bounds.Center,
-                    nodes = exportNodes, edges = exportEdges,
-                    inactiveTiles = baked.tiles.Select(tile => new ExportTile { x = tile.x, y = tile.y,
-                        position = tile.position, size = tile.size, assetPath = tile.assetPath }).ToArray(),
-                    generatedAssets = baked.generatedAssets.ToArray() };
-                root = BuildPrefab(name, bounds, baked);
-                var missingRenderer = root.GetComponentsInChildren<Graphic>(true)
-                    .FirstOrDefault(graphic => graphic.GetComponent<CanvasRenderer>() == null);
-                if (missingRenderer != null)
-                    throw new InvalidOperationException("UI 图形缺少 CanvasRenderer：" + missingRenderer.gameObject.name);
+                    nodes = exportNodes, edges = exportEdges, linePrefabPath = LinePrefabPath
+                };
+                root = BuildPrefab(name, bounds);
                 if (PrefabUtility.SaveAsPrefabAsset(root, prefabPath) == null) throw new InvalidOperationException("Prefab 保存失败。");
                 File.WriteAllText(Path.GetFullPath(jsonPath), JsonUtility.ToJson(document, true) + "\n",
                     new UTF8Encoding(false));
                 AssetDatabase.ImportAsset(jsonPath);
-                CleanupObsoleteAssets(previous, document, assetFolder);
+                string bundleName = "ui/prefabs/talent_tree/" + name.ToLowerInvariant() + ".ab";
+                AssignDefaultBundle(prefabPath, bundleName);
+                AssignDefaultBundle(jsonPath, bundleName);
                 AssetDatabase.SaveAssets();
-                message = "已生成 " + prefabPath + "、" + jsonPath + " 和 " +
-                    document.inactiveTiles.Length + " 张未激活底图、" + baked.generatedAssets.Count + " 个图片资源。";
+                message = "已生成 " + prefabPath + "、" + jsonPath + "，客户端将挂接 " +
+                    exportEdges.Length + " 条直线。";
                 return true;
             }
             catch (Exception exception)
@@ -186,10 +169,16 @@ namespace Dragon.UI.TalentTree.Editor
             }
         }
 
-        private static bool CheckExistingOutputs(string prefabPath, string jsonPath, string sourceGuid,
-            out ExportDocument previous, out string message)
+        private static void AssignDefaultBundle(string path, string bundleName)
         {
-            previous = null;
+            var importer = AssetImporter.GetAtPath(path);
+            if (importer != null && string.IsNullOrEmpty(importer.assetBundleName))
+                importer.assetBundleName = bundleName;
+        }
+
+        private static bool CheckExistingOutputs(string prefabPath, string jsonPath, string sourceGuid,
+            out string message)
+        {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             bool jsonExists = File.Exists(Path.GetFullPath(jsonPath));
             if (prefab != null)
@@ -205,7 +194,7 @@ namespace Dragon.UI.TalentTree.Editor
             {
                 try
                 {
-                    previous = JsonUtility.FromJson<ExportDocument>(File.ReadAllText(Path.GetFullPath(jsonPath)));
+                    var previous = JsonUtility.FromJson<OutputOwner>(File.ReadAllText(Path.GetFullPath(jsonPath)));
                     if (previous == null || previous.sourceGuid != sourceGuid) throw new InvalidDataException();
                 }
                 catch
@@ -218,51 +207,16 @@ namespace Dragon.UI.TalentTree.Editor
             return true;
         }
 
-        private static void CleanupObsoleteAssets(ExportDocument previous, ExportDocument current,
-            string assetFolder)
+        private static GameObject BuildPrefab(string name, TalentTreeContentBounds bounds)
         {
-            if (previous == null || previous.generatedAssets == null) return;
-            var keep = new HashSet<string>(current.generatedAssets, StringComparer.Ordinal);
-            foreach (string oldPath in previous.generatedAssets)
-            {
-                if (string.IsNullOrEmpty(oldPath) || !oldPath.StartsWith(assetFolder + "/",
-                    StringComparison.Ordinal) || keep.Contains(oldPath) ||
-                    Path.GetExtension(oldPath) != ".png") continue;
-                if (!AssetDatabase.DeleteAsset(oldPath))
-                    Debug.LogWarning("天赋树旧图片未能清理：" + oldPath);
-            }
-        }
-
-        private static GameObject BuildPrefab(string name, TalentTreeContentBounds bounds,
-            TalentTreeSpriteBakeResult baked)
-        {
-            var root = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(ScrollRect));
+            var root = new GameObject(name, typeof(RectTransform));
             var viewport = (RectTransform)root.transform;
             viewport.anchorMin = Vector2.zero;
             viewport.anchorMax = Vector2.one;
             viewport.offsetMin = Vector2.zero;
             viewport.offsetMax = Vector2.zero;
-            root.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
             var content = NewRect("Content", viewport, bounds.Size);
-            var scroll = root.GetComponent<ScrollRect>();
-            scroll.content = content;
-            scroll.viewport = viewport;
-            scroll.horizontal = true;
-            scroll.vertical = false;
-            scroll.inertia = false;
-            scroll.movementType = ScrollRect.MovementType.Unrestricted;
-            scroll.scrollSensitivity = 0f;
-            var tileLayer = NewStretchRect("InactiveTiles", content);
-            foreach (var tile in baked.tiles)
-            {
-                var view = NewRect("Tile " + tile.x + "," + tile.y, tileLayer, tile.size);
-                view.anchoredPosition = tile.position;
-                view.gameObject.AddComponent<CanvasRenderer>();
-                var image = view.gameObject.AddComponent<Image>();
-                image.sprite = tile.sprite;
-                image.raycastTarget = false;
-            }
-            NewStretchRect("ActiveEdges", content);
+            NewStretchRect("Edges", content);
             NewStretchRect("Nodes", content);
             return root;
         }
@@ -319,25 +273,16 @@ namespace Dragon.UI.TalentTree.Editor
             double minY = double.PositiveInfinity;
             double maxX = double.NegativeInfinity;
             double maxY = double.NegativeInfinity;
-            float lineWidth = layout != null
-                ? layout.lineWidth * Mathf.Max(1f, layout.activeLineWidthMultiplier)
-                : definition.lineWidth;
-            var nodesByKey = new Dictionary<string, TalentTreeAuthorNode>(definition.nodes.Count);
-            foreach (var node in definition.nodes)
-                if (node != null && !string.IsNullOrEmpty(node.key)) nodesByKey[node.key] = node;
             var nodeLayoutsByKey = new Dictionary<string, TalentTreeNodeLayout>(layout != null ? layout.nodes.Count : 0);
-            var edgeLayoutsByKey = new Dictionary<(string, string), TalentTreeEdgeLayout>(layout != null ? layout.edges.Count : 0);
             if (layout != null)
             {
                 foreach (var visual in layout.nodes)
                     if (visual != null && !string.IsNullOrEmpty(visual.key)) nodeLayoutsByKey[visual.key] = visual;
-                foreach (var visual in layout.edges)
-                    if (visual != null && visual.fromKey != null && visual.toKey != null)
-                        edgeLayoutsByKey[(visual.fromKey, visual.toKey)] = visual;
             }
 
             foreach (var node in definition.nodes)
             {
+                if (node == null) continue;
                 Vector2 position = NodePosition(node, layout, nodeLayoutsByKey);
                 float size = node.type == TalentNodeType.Core
                     ? (layout != null ? layout.coreNodeSize : definition.coreNodeSize)
@@ -349,29 +294,14 @@ namespace Dragon.UI.TalentTree.Editor
                 Include(position.y + radius, ref minY, ref maxY);
             }
 
-            foreach (var edge in definition.edges)
-            {
-                if (edge == null || edge.fromKey == null || edge.toKey == null) continue;
-                nodesByKey.TryGetValue(edge.fromKey, out var from);
-                nodesByKey.TryGetValue(edge.toKey, out var to);
-                if (from == null || to == null) continue;
-                Vector2 start = NodePosition(from, layout, nodeLayoutsByKey);
-                Vector2 end = NodePosition(to, layout, nodeLayoutsByKey);
-                edgeLayoutsByKey.TryGetValue((edge.fromKey, edge.toKey), out var visual);
-                Vector2 fromHandle = visual != null ? visual.fromHandle : (end - start) / 3f;
-                Vector2 toHandle = visual != null ? visual.toHandle : (start - end) / 3f;
-                ExpandCubic(start.x, start.x + fromHandle.x, end.x + toHandle.x, end.x, ref minX, ref maxX);
-                ExpandCubic(start.y, start.y + fromHandle.y, end.y + toHandle.y, end.y, ref minY, ref maxY);
-            }
-
             if (double.IsPositiveInfinity(minX)) return new TalentTreeContentBounds(Vector2.zero, new Vector2(512f, 512f));
-            double margin = padding + lineWidth * 0.5d + 12d;
+            double margin = padding;
             double centerX = (minX + maxX) * 0.5d;
             double centerY = (minY + maxY) * 0.5d;
             double width = Math.Max(minimumSide, maxX - minX + margin * 2d);
             double height = Math.Max(minimumSide, maxY - minY + margin * 2d);
             if (!IsFiniteFloat(centerX) || !IsFiniteFloat(centerY) || !IsFiniteFloat(width) || !IsFiniteFloat(height))
-                throw new InvalidOperationException("节点或曲线坐标过大，无法生成有效的 UGUI 画布。");
+                throw new InvalidOperationException("节点坐标过大，无法生成有效的 UGUI 画布。");
             return new TalentTreeContentBounds(new Vector2((float)centerX, (float)centerY),
                 new Vector2((float)width, (float)height));
         }
@@ -384,7 +314,7 @@ namespace Dragon.UI.TalentTree.Editor
             double width = Math.Max(MinimumSide, halfWidth * 2d);
             double height = Math.Max(MinimumSide, halfHeight * 2d);
             if (!IsFiniteFloat(width) || !IsFiniteFloat(height))
-                throw new InvalidOperationException("节点或曲线坐标过大，无法生成有效的 UGUI 画布。");
+                throw new InvalidOperationException("节点坐标过大，无法生成有效的 UGUI 画布。");
             return new TalentTreeContentBounds(Vector2.zero, new Vector2((float)width, (float)height));
         }
 
@@ -415,35 +345,6 @@ namespace Dragon.UI.TalentTree.Editor
         {
             minimum = Math.Min(minimum, value);
             maximum = Math.Max(maximum, value);
-        }
-
-        private static void ExpandCubic(double p0, double p1, double p2, double p3,
-            ref double minimum, ref double maximum)
-        {
-            Include(p0, ref minimum, ref maximum);
-            Include(p3, ref minimum, ref maximum);
-            double a = -p0 + 3d * p1 - 3d * p2 + p3;
-            double b = 3d * p0 - 6d * p1 + 3d * p2;
-            double c = -3d * p0 + 3d * p1;
-            if (Math.Abs(a) < 1e-9d)
-            {
-                if (Math.Abs(b) >= 1e-9d) IncludeCubicAt(-c / (2d * b), p0, p1, p2, p3, ref minimum, ref maximum);
-                return;
-            }
-            double discriminant = b * b - 3d * a * c;
-            if (discriminant < 0d) return;
-            double root = Math.Sqrt(discriminant);
-            IncludeCubicAt((-b + root) / (3d * a), p0, p1, p2, p3, ref minimum, ref maximum);
-            IncludeCubicAt((-b - root) / (3d * a), p0, p1, p2, p3, ref minimum, ref maximum);
-        }
-
-        private static void IncludeCubicAt(double t, double p0, double p1, double p2, double p3,
-            ref double minimum, ref double maximum)
-        {
-            if (t <= 0d || t >= 1d) return;
-            double u = 1d - t;
-            double value = u * u * u * p0 + 3d * u * u * t * p1 + 3d * u * t * t * p2 + t * t * t * p3;
-            Include(value, ref minimum, ref maximum);
         }
 
         private static bool IsFiniteFloat(double value) =>
