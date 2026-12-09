@@ -11,7 +11,7 @@ namespace Dragon.UI.TalentTree.Editor
     public sealed class TalentTreeEditorWindow : EditorWindow
     {
         [Serializable] private sealed class ExportSource { public string sourceGuid; }
-        private const float ToolbarHeight = 52f;
+        private const float ToolbarHeight = 78f;
         private const float LeftWidth = 230f;
         private const float RightWidth = 280f;
         private const float MinZoom = 0.001f;
@@ -391,6 +391,48 @@ namespace Dragon.UI.TalentTree.Editor
                     }
                     GUILayout.FlexibleSpace();
                 }
+                using (new GUILayout.HorizontalScope())
+                {
+                    GUILayout.Label("对齐参考图", EditorStyles.miniLabel, GUILayout.Width(72f));
+                    using (new EditorGUI.DisabledScope(layout == null))
+                    {
+                        Texture2D nextImage = (Texture2D)EditorGUILayout.ObjectField(
+                            layout != null ? layout.alignmentReferenceImage : null, typeof(Texture2D), false,
+                            GUILayout.Width(155f));
+                        bool nextVisible = GUILayout.Toggle(layout != null && layout.showAlignmentReference,
+                            "显示", EditorStyles.toolbarButton, GUILayout.Width(46f));
+                        GUILayout.Label("比例", EditorStyles.miniLabel, GUILayout.Width(28f));
+                        float nextScale = EditorGUILayout.Slider(
+                            layout != null ? layout.alignmentReferenceScale : 1f, 0.1f, 4f,
+                            GUILayout.Width(160f));
+                        GUILayout.Label("透明度", EditorStyles.miniLabel, GUILayout.Width(46f));
+                        float nextOpacity = EditorGUILayout.Slider(
+                            layout != null ? layout.alignmentReferenceOpacity : 0.8f, 0f, 1f,
+                            GUILayout.Width(135f));
+                        GUILayout.Label("偏移", EditorStyles.miniLabel, GUILayout.Width(28f));
+                        Vector2 nextOffset = EditorGUILayout.Vector2Field(GUIContent.none,
+                            layout != null ? layout.alignmentReferenceOffset : Vector2.zero,
+                            GUILayout.Width(170f));
+                        if (layout != null && (nextImage != layout.alignmentReferenceImage ||
+                            nextVisible != layout.showAlignmentReference ||
+                            !Mathf.Approximately(nextScale, layout.alignmentReferenceScale) ||
+                            !Mathf.Approximately(nextOpacity, layout.alignmentReferenceOpacity) ||
+                            nextOffset != layout.alignmentReferenceOffset))
+                        {
+                            int group = BeginUndoGroup("调整天赋树对齐参考图");
+                            Undo.RecordObject(layout, "调整天赋树对齐参考图");
+                            layout.alignmentReferenceImage = nextImage;
+                            layout.showAlignmentReference = nextVisible;
+                            layout.alignmentReferenceScale = Mathf.Clamp(nextScale, 0.1f, 4f);
+                            layout.alignmentReferenceOpacity = Mathf.Clamp01(nextOpacity);
+                            layout.alignmentReferenceOffset = nextOffset;
+                            EditorUtility.SetDirty(layout);
+                            EndUndoGroup(group);
+                            Repaint();
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
+                }
             }
         }
 
@@ -620,9 +662,10 @@ namespace Dragon.UI.TalentTree.Editor
             GUI.BeginGroup(rect);
             var local = new Rect(0, 0, rect.width, rect.height);
             EditorGUI.DrawRect(local, new Color(0.075f, 0.09f, 0.12f));
+            bool referenceVisible = DrawAlignmentReference(local);
             Handles.BeginGUI();
             if (layout != null && layout.guideMode == TalentTreeGuideMode.Horizontal1080)
-                DrawHorizontalGuide(local);
+                DrawHorizontalGuide(local, referenceVisible);
             else DrawSectors(local);
             DrawEdges(local);
             DrawNodes(local);
@@ -642,6 +685,29 @@ namespace Dragon.UI.TalentTree.Editor
             }
             Handles.EndGUI();
             GUI.EndGroup();
+        }
+
+        private bool DrawAlignmentReference(Rect canvas)
+        {
+            if (layout == null || !layout.showAlignmentReference || layout.alignmentReferenceImage == null ||
+                layout.alignmentReferenceOpacity <= 0f || layout.alignmentReferenceScale <= 0f ||
+                float.IsNaN(layout.alignmentReferenceOpacity) || float.IsInfinity(layout.alignmentReferenceOpacity) ||
+                float.IsNaN(layout.alignmentReferenceOffset.x) || float.IsInfinity(layout.alignmentReferenceOffset.x) ||
+                float.IsNaN(layout.alignmentReferenceOffset.y) || float.IsInfinity(layout.alignmentReferenceOffset.y))
+                return false;
+            float width = layout.alignmentReferenceImage.width * layout.alignmentReferenceScale * zoom;
+            float height = layout.alignmentReferenceImage.height * layout.alignmentReferenceScale * zoom;
+            if (float.IsNaN(width) || float.IsInfinity(width) || float.IsNaN(height) || float.IsInfinity(height) ||
+                width < 2f || height < 2f) return false;
+            Vector2 center = BoardToCanvas(layout.alignmentReferenceOffset, canvas);
+            Rect imageRect = new Rect(center.x - width * 0.5f, center.y - height * 0.5f, width, height);
+            if (!imageRect.Overlaps(canvas)) return false;
+            Color oldColor = GUI.color;
+            GUI.color = new Color(oldColor.r, oldColor.g, oldColor.b,
+                oldColor.a * Mathf.Clamp01(layout.alignmentReferenceOpacity));
+            GUI.DrawTexture(imageRect, layout.alignmentReferenceImage, ScaleMode.StretchToFill);
+            GUI.color = oldColor;
+            return true;
         }
 
         private void DrawSectors(Rect canvas)
@@ -664,14 +730,17 @@ namespace Dragon.UI.TalentTree.Editor
             }
         }
 
-        private void DrawHorizontalGuide(Rect canvas)
+        private void DrawHorizontalGuide(Rect canvas, bool referenceVisible)
         {
             float top = BoardToCanvas(new Vector2(0f, TalentTreeHorizontalCanvas.HalfHeight), canvas).y;
             float bottom = BoardToCanvas(new Vector2(0f, -TalentTreeHorizontalCanvas.HalfHeight), canvas).y;
             float safeTop = BoardToCanvas(new Vector2(0f, TalentTreeHorizontalCanvas.SafeHalfHeight), canvas).y;
             float safeBottom = BoardToCanvas(new Vector2(0f, -TalentTreeHorizontalCanvas.SafeHalfHeight), canvas).y;
-            DrawGuideBand(canvas, top, bottom, new Color(0.13f, 0.18f, 0.24f, 0.55f));
-            DrawGuideBand(canvas, safeTop, safeBottom, new Color(0.15f, 0.25f, 0.28f, 0.42f));
+            if (!referenceVisible)
+            {
+                DrawGuideBand(canvas, top, bottom, new Color(0.13f, 0.18f, 0.24f, 0.55f));
+                DrawGuideBand(canvas, safeTop, safeBottom, new Color(0.15f, 0.25f, 0.28f, 0.42f));
+            }
             DrawGuideLine(canvas, top, new Color(0.9f, 0.5f, 0.35f, 0.85f), "画布上边界 +540");
             DrawGuideLine(canvas, bottom, new Color(0.9f, 0.5f, 0.35f, 0.85f), "画布下边界 -540");
             DrawGuideLine(canvas, safeTop, new Color(0.55f, 0.85f, 0.72f, 0.85f), "安全区上边界 +420");

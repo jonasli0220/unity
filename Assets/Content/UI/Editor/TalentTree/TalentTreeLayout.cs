@@ -46,6 +46,11 @@ namespace Dragon.UI.TalentTree.Editor
     {
         public TalentTreeDefinition definition;
         public TalentTreeGuideMode guideMode = TalentTreeGuideMode.SixSectors;
+        public Texture2D alignmentReferenceImage;
+        public bool showAlignmentReference = true;
+        [Min(0.01f)] public float alignmentReferenceScale = 1f;
+        public Vector2 alignmentReferenceOffset = Vector2.zero;
+        [Range(0f, 1f)] public float alignmentReferenceOpacity = 0.8f;
         [HideInInspector] public float boardSize = 4096f; // Legacy migration value; export sizes itself from content.
         [Min(24f)] public float smallNodeSize = 72f;
         [Min(32f)] public float coreNodeSize = 124f;
