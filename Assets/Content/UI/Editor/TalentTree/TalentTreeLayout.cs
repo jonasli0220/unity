@@ -33,15 +33,7 @@ namespace Dragon.UI.TalentTree.Editor
     {
         public const string AssetPath =
             "Assets/Content/UI/Prefab/idle_talent_tree/resource/pic_xjhx_zhuangshituxing_01.png";
-        private const float SizeMultiplier = 3.5f;
-
         public static Sprite LoadSprite() => AssetDatabase.LoadAssetAtPath<Sprite>(AssetPath);
-
-        public static Vector2 GetSize(Sprite sprite, float nodeSize)
-        {
-            Vector2 sourceSize = sprite.rect.size;
-            return sourceSize * (nodeSize * SizeMultiplier / Mathf.Max(sourceSize.x, sourceSize.y));
-        }
     }
 
     public sealed class TalentTreeLayout : ScriptableObject

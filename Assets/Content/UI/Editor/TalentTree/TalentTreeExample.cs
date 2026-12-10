@@ -379,8 +379,8 @@ namespace Dragon.UI.TalentTree.Editor
             {
                 var rect = backgrounds.Find("StartBackground " + node.id) as RectTransform;
                 var image = rect != null ? rect.GetComponent<Image>() : null;
-                if (image == null || image.raycastTarget || rect.anchoredPosition != node.position ||
-                    rect.sizeDelta != node.startBackgroundSize ||
+                if (image == null || image.sprite == null || image.raycastTarget || rect.anchoredPosition != node.position ||
+                    rect.sizeDelta != node.startBackgroundSize || node.startBackgroundSize != image.sprite.rect.size ||
                     AssetDatabase.GetAssetPath(image.sprite) != TalentTreeStartBackground.AssetPath)
                     throw new InvalidOperationException("起点背景图片的资源、位置或尺寸不正确。");
             }

@@ -131,7 +131,7 @@ namespace Dragon.UI.TalentTree.Editor
                     iconAssetPath = visual.icon != null ? AssetDatabase.GetAssetPath(visual.icon) : string.Empty,
                     prerequisiteIds = prerequisites,
                     startBackgroundSize = visual.showStartBackground
-                        ? TalentTreeStartBackground.GetSize(startBackground, nodeSize)
+                        ? startBackground.rect.size
                         : Vector2.zero };
             }
             for (int i = 0; i < orderedEdges.Length; i++)
@@ -321,7 +321,7 @@ namespace Dragon.UI.TalentTree.Editor
                         startBackground = TalentTreeStartBackground.LoadSprite();
                     if (startBackground == null)
                         throw new InvalidOperationException("找不到起点背景 Sprite，请检查资源导入设置：" + TalentTreeStartBackground.AssetPath);
-                    Vector2 backgroundSize = TalentTreeStartBackground.GetSize(startBackground, size);
+                    Vector2 backgroundSize = startBackground.rect.size;
                     halfWidth = Math.Max(halfWidth, backgroundSize.x * 0.5d);
                     halfHeight = Math.Max(halfHeight, backgroundSize.y * 0.5d);
                 }

@@ -770,7 +770,7 @@ namespace Dragon.UI.TalentTree.Editor
                     if (sprite == null) return;
                 }
 
-                Vector2 size = TalentTreeStartBackground.GetSize(sprite, NodeSize(node.type)) * zoom;
+                Vector2 size = sprite.rect.size * zoom;
                 Vector2 center = BoardToCanvas(NodePosition(node), canvas);
                 var rect = new Rect(center - size * 0.5f, size);
                 if (rect.Overlaps(canvas))
