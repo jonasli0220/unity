@@ -8,6 +8,8 @@ Open **Tools > UI > Talent Tree > Open**, then use **打开已有** or double-cl
 
 **生成 Prefab + JSON** writes a centered 1080-unit canvas under Assets/Content/UI/Prefab/talent_tree/. Its Content has empty Edges and Nodes layers for runtime mounting. Version 8 JSON lists authored node positions, sizes, prerequisites, edge endpoint IDs, and linePrefabPath. The game reads the JSON for the selected branch and mounts Assets/Content/UI/Prefab/idle_talent_tree/c_idle_talent_line.prefab once per edge. It rotates the line from start to end and sets its width to the distance between the node centers. Both endpoints must be lit to show root/active. Otherwise it shows root/bg. Adjust the line graphics on the line prefab.
 
+Select a node and enable **显示起点背景图片** to preview the decoration. Save the layout and re-export to put the Image in Content/StartBackgrounds and include its size and asset path in JSON. The image uses the supplied pic_xjhx_zhuangshituxing_01.png and its long edge is 3.5 times the node size. In game the decoration sits below the edges and nodes. The feature is optional for existing layout and JSON files.
+
 Version 6 and 7 exports still use their original sprite resources in clients that support both formats. Deploy the updated client edge view before replacing a branch JSON with version 8. New exports generate only the prefab and JSON. Keep old images available for branches that still use them and for rollback.
 
 Existing tree definitions and node layouts open in the new editor. Edges are displayed as straight segments using the saved endpoints. **补齐节点位置** fills missing node positions. Use **Run Graph Edit Checks** to validate midpoint insertion, reconnecting edges, centered bounds, and the version 8 export on disposable assets.

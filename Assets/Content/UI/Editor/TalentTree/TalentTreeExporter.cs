@@ -6,6 +6,7 @@ using System.Text;
 using Dragon.UI.TalentTree;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Dragon.UI.TalentTree.Editor
 {
@@ -27,6 +28,7 @@ namespace Dragon.UI.TalentTree.Editor
             public ExportNode[] nodes;
             public ExportEdge[] edges;
             public string linePrefabPath;
+            public string startBackgroundAssetPath;
         }
 
         [Serializable] private sealed class OutputOwner
@@ -42,6 +44,7 @@ namespace Dragon.UI.TalentTree.Editor
             public float size;
             public string iconAssetPath;
             public int[] prerequisiteIds;
+            public Vector2 startBackgroundSize;
         }
 
         [Serializable] private sealed class ExportEdge
@@ -105,6 +108,9 @@ namespace Dragon.UI.TalentTree.Editor
             var orderedEdges = definition.edges.OrderBy(edge => nodeByKey[edge.fromKey].id).ThenBy(edge => nodeByKey[edge.toKey].id).ToArray();
             var exportNodes = new ExportNode[orderedNodes.Length];
             var exportEdges = new ExportEdge[orderedEdges.Length];
+            Sprite startBackground = orderedNodes.Any(node => nodeLayoutsByKey[node.key].showStartBackground)
+                ? TalentTreeStartBackground.LoadSprite()
+                : null;
             var prerequisitesByKey = new Dictionary<string, List<int>>();
             foreach (var edge in orderedEdges)
             {
@@ -119,10 +125,14 @@ namespace Dragon.UI.TalentTree.Editor
                 var visual = nodeLayoutsByKey[node.key];
                 int[] prerequisites = prerequisitesByKey.TryGetValue(node.key, out var incoming)
                     ? incoming.OrderBy(id => id).ToArray() : Array.Empty<int>();
+                float nodeSize = node.type == TalentNodeType.Core ? layout.coreNodeSize : layout.smallNodeSize;
                 exportNodes[i] = new ExportNode { id = node.id, type = node.type.ToString(), position = visual.position,
-                    size = node.type == TalentNodeType.Core ? layout.coreNodeSize : layout.smallNodeSize,
+                    size = nodeSize,
                     iconAssetPath = visual.icon != null ? AssetDatabase.GetAssetPath(visual.icon) : string.Empty,
-                    prerequisiteIds = prerequisites };
+                    prerequisiteIds = prerequisites,
+                    startBackgroundSize = visual.showStartBackground
+                        ? TalentTreeStartBackground.GetSize(startBackground, nodeSize)
+                        : Vector2.zero };
             }
             for (int i = 0; i < orderedEdges.Length; i++)
             {
@@ -142,9 +152,10 @@ namespace Dragon.UI.TalentTree.Editor
                     sourceGuid = sourceGuid, layoutGuid = layoutGuid, name = name,
                     boardSize = Mathf.Max(bounds.Size.x, bounds.Size.y),
                     contentSize = bounds.Size, contentCenter = bounds.Center,
-                    nodes = exportNodes, edges = exportEdges, linePrefabPath = LinePrefabPath
+                    nodes = exportNodes, edges = exportEdges, linePrefabPath = LinePrefabPath,
+                    startBackgroundAssetPath = startBackground != null ? TalentTreeStartBackground.AssetPath : string.Empty
                 };
-                root = BuildPrefab(name, bounds);
+                root = BuildPrefab(document, startBackground);
                 if (PrefabUtility.SaveAsPrefabAsset(root, prefabPath) == null) throw new InvalidOperationException("Prefab 保存失败。");
                 File.WriteAllText(Path.GetFullPath(jsonPath), JsonUtility.ToJson(document, true) + "\n",
                     new UTF8Encoding(false));
@@ -207,15 +218,28 @@ namespace Dragon.UI.TalentTree.Editor
             return true;
         }
 
-        private static GameObject BuildPrefab(string name, TalentTreeContentBounds bounds)
+        private static GameObject BuildPrefab(ExportDocument document, Sprite startBackground)
         {
-            var root = new GameObject(name, typeof(RectTransform));
+            var root = new GameObject(document.name, typeof(RectTransform));
             var viewport = (RectTransform)root.transform;
             viewport.anchorMin = Vector2.zero;
             viewport.anchorMax = Vector2.one;
             viewport.offsetMin = Vector2.zero;
             viewport.offsetMax = Vector2.zero;
-            var content = NewRect("Content", viewport, bounds.Size);
+            var content = NewRect("Content", viewport, document.contentSize);
+            if (startBackground != null)
+            {
+                var backgrounds = NewStretchRect("StartBackgrounds", content);
+                foreach (var node in document.nodes)
+                {
+                    if (node.startBackgroundSize == Vector2.zero) continue;
+                    var rect = NewRect("StartBackground " + node.id, backgrounds, node.startBackgroundSize);
+                    rect.anchoredPosition = node.position;
+                    var image = rect.gameObject.AddComponent<Image>();
+                    image.sprite = startBackground;
+                    image.raycastTarget = false;
+                }
+            }
             NewStretchRect("Edges", content);
             NewStretchRect("Nodes", content);
             return root;
@@ -280,6 +304,7 @@ namespace Dragon.UI.TalentTree.Editor
                     if (visual != null && !string.IsNullOrEmpty(visual.key)) nodeLayoutsByKey[visual.key] = visual;
             }
 
+            Sprite startBackground = null;
             foreach (var node in definition.nodes)
             {
                 if (node == null) continue;
@@ -288,10 +313,22 @@ namespace Dragon.UI.TalentTree.Editor
                     ? (layout != null ? layout.coreNodeSize : definition.coreNodeSize)
                     : (layout != null ? layout.smallNodeSize : definition.smallNodeSize);
                 double radius = size * 0.5d;
-                Include(position.x - radius, ref minX, ref maxX);
-                Include(position.x + radius, ref minX, ref maxX);
-                Include(position.y - radius, ref minY, ref maxY);
-                Include(position.y + radius, ref minY, ref maxY);
+                double halfWidth = radius;
+                double halfHeight = radius;
+                if (node.key != null && nodeLayoutsByKey.TryGetValue(node.key, out var visual) && visual.showStartBackground)
+                {
+                    if (startBackground == null)
+                        startBackground = TalentTreeStartBackground.LoadSprite();
+                    if (startBackground == null)
+                        throw new InvalidOperationException("找不到起点背景 Sprite，请检查资源导入设置：" + TalentTreeStartBackground.AssetPath);
+                    Vector2 backgroundSize = TalentTreeStartBackground.GetSize(startBackground, size);
+                    halfWidth = Math.Max(halfWidth, backgroundSize.x * 0.5d);
+                    halfHeight = Math.Max(halfHeight, backgroundSize.y * 0.5d);
+                }
+                Include(position.x - halfWidth, ref minX, ref maxX);
+                Include(position.x + halfWidth, ref minX, ref maxX);
+                Include(position.y - halfHeight, ref minY, ref maxY);
+                Include(position.y + halfHeight, ref minY, ref maxY);
             }
 
             if (double.IsPositiveInfinity(minX)) return new TalentTreeContentBounds(Vector2.zero, new Vector2(512f, 512f));
@@ -324,7 +361,7 @@ namespace Dragon.UI.TalentTree.Editor
             TalentTreeContentBounds geometry = Calculate(definition, layout, 0d, 0d);
             double furthestY = Math.Abs((double)geometry.Center.y) + geometry.Size.y * 0.5d;
             if (furthestY > TalentTreeHorizontalCanvas.HalfHeight + 0.01d)
-                throw new InvalidOperationException("横向画布高度为 1080，节点或连线超出 Y=-540～540。" +
+                throw new InvalidOperationException("横向画布高度为 1080，节点或起点背景超出 Y=-540～540。" +
                     "请将越界内容移入画布；上下安全区参考线为 Y=±420。");
             TalentTreeContentBounds padded = CalculateOriginCentered(definition, layout);
             return new TalentTreeContentBounds(Vector2.zero,

@@ -4,6 +4,7 @@ using System.Linq;
 using Dragon.UI.TalentTree;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Dragon.UI.TalentTree.Editor
 {
@@ -17,6 +18,7 @@ namespace Dragon.UI.TalentTree.Editor
             public ExportNodeSummary[] nodes;
             public ExportEdgeSummary[] edges;
             public string linePrefabPath;
+            public string startBackgroundAssetPath;
         }
 
         [Serializable] private sealed class ExportNodeSummary
@@ -25,6 +27,7 @@ namespace Dragon.UI.TalentTree.Editor
             public string type;
             public Vector2 position;
             public float size;
+            public Vector2 startBackgroundSize;
             public int[] prerequisiteIds;
         }
 
@@ -296,6 +299,8 @@ namespace Dragon.UI.TalentTree.Editor
                 if (!TalentTreeValidator.Validate(definition, layout).Any(error => error.Contains("横向画布高度")))
                     throw new InvalidOperationException("横向画布没有拦截上下越界的节点。");
                 boundaryNode.position = originalBoundaryPosition;
+                var startBackground = layout.FindNode("example-1");
+                startBackground.showStartBackground = TalentTreeStartBackground.LoadSprite() != null;
 
                 AssetDatabase.CreateAsset(definition, definitionPath);
                 definitionSaved = true;
@@ -311,6 +316,9 @@ namespace Dragon.UI.TalentTree.Editor
                     json.contentCenter != Vector2.zero)
                     throw new InvalidOperationException("临时树导出的 Prefab 或 JSON 数据不正确。");
                 AssertPatchSafe(prefab, json);
+                var exportedStart = json.nodes.First(node => node.id == 1);
+                if ((exportedStart.startBackgroundSize != Vector2.zero) != startBackground.showStartBackground)
+                    throw new InvalidOperationException("起点背景勾选状态没有写入 JSON。");
                 foreach (var node in json.nodes)
                 {
                     Vector2 authored = layout.FindNode("example-" + node.id).position;
@@ -329,6 +337,7 @@ namespace Dragon.UI.TalentTree.Editor
                 boundaryNode.position = originalBoundaryPosition;
                 var nodeToMove = layout.FindNode("example-" + json.edges[0].fromId);
                 nodeToMove.position += new Vector2(41f, -17f);
+                startBackground.showStartBackground = false;
                 if (!TalentTreeExporter.Export(definition, layout, out string updatedMessage))
                     throw new InvalidOperationException(updatedMessage);
                 var updated = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
@@ -336,6 +345,8 @@ namespace Dragon.UI.TalentTree.Editor
                 if (updatedJson.nodes.First(item => item.id == json.edges[0].fromId).position != nodeToMove.position)
                     throw new InvalidOperationException("移动后的节点坐标没有写入 JSON。");
                 AssertPatchSafe(updated, updatedJson);
+                if (updatedJson.nodes.Any(node => node.startBackgroundSize != Vector2.zero))
+                    throw new InvalidOperationException("取消勾选后仍导出了起点背景。");
                 Directory.CreateDirectory(Path.GetDirectoryName(resultPath));
                 File.WriteAllText(resultPath, "PASS: straight edge edits, endpoint IDs, node positions and centered prefab bounds");
                 Debug.Log("Talent Tree graph edit checks passed. " + message);
@@ -354,9 +365,25 @@ namespace Dragon.UI.TalentTree.Editor
             if (prefab == null || json == null || json.version != TalentTreeExporter.ExportVersion ||
                 json.linePrefabPath != TalentTreeExporter.LinePrefabPath)
                 throw new InvalidOperationException("缺少直线 Prefab 导出数据。");
-            if (prefab.GetComponentsInChildren<MonoBehaviour>(true).Length != 0 ||
-                prefab.GetComponentsInChildren<RectTransform>(true).Length != 4)
-                throw new InvalidOperationException("Prefab 应只保留空的画布与挂点。");
+            var backgrounds = prefab.transform.Find("Content/StartBackgrounds");
+            var marked = json.nodes.Where(node => node.startBackgroundSize != Vector2.zero).ToArray();
+            int backgroundTransforms = marked.Length > 0 ? marked.Length + 1 : 0;
+            if (marked.Length > 0 ? json.startBackgroundAssetPath != TalentTreeStartBackground.AssetPath :
+                !string.IsNullOrEmpty(json.startBackgroundAssetPath))
+                throw new InvalidOperationException("JSON 起点背景图片路径不正确。");
+            if (prefab.GetComponentsInChildren<MonoBehaviour>(true).Any(component => !(component is Image)) ||
+                prefab.GetComponentsInChildren<RectTransform>(true).Length != 4 + backgroundTransforms ||
+                (marked.Length == 0 ? backgrounds != null : backgrounds == null || backgrounds.GetSiblingIndex() != 0))
+                throw new InvalidOperationException("Prefab 画布、挂点或背景层结构不正确。");
+            foreach (var node in marked)
+            {
+                var rect = backgrounds.Find("StartBackground " + node.id) as RectTransform;
+                var image = rect != null ? rect.GetComponent<Image>() : null;
+                if (image == null || image.raycastTarget || rect.anchoredPosition != node.position ||
+                    rect.sizeDelta != node.startBackgroundSize ||
+                    AssetDatabase.GetAssetPath(image.sprite) != TalentTreeStartBackground.AssetPath)
+                    throw new InvalidOperationException("起点背景图片的资源、位置或尺寸不正确。");
+            }
             var nodeLayer = prefab.transform.Find("Content/Nodes");
             var edgeLayer = prefab.transform.Find("Content/Edges");
             if (nodeLayer == null || edgeLayer == null || nodeLayer.childCount != 0 || edgeLayer.childCount != 0)

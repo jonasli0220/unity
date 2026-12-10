@@ -532,12 +532,14 @@ namespace Dragon.UI.TalentTree.Editor
             {
                 var icon = (Sprite)EditorGUILayout.ObjectField("图标", visual.icon, typeof(Sprite), false);
                 Vector2 location = EditorGUILayout.Vector2Field("画布位置", visual.position);
-                if (icon != visual.icon || location != visual.position)
+                bool showStartBackground = EditorGUILayout.ToggleLeft("显示起点背景图片", visual.showStartBackground);
+                if (icon != visual.icon || location != visual.position || showStartBackground != visual.showStartBackground)
                 {
                     int group = BeginUndoGroup("编辑天赋节点表现");
                     Undo.RecordObject(layout, "编辑天赋节点表现");
                     visual.icon = icon;
                     visual.position = location;
+                    visual.showStartBackground = showStartBackground;
                     EditorUtility.SetDirty(layout);
                     EndUndoGroup(group);
                     Repaint();
@@ -619,6 +621,7 @@ namespace Dragon.UI.TalentTree.Editor
                 DrawAlignmentGrid(local);
                 DrawSectors(local);
             }
+            DrawStartBackgrounds(local);
             DrawEdges(local);
             DrawNodes(local);
             if (marqueeActive)
@@ -753,6 +756,26 @@ namespace Dragon.UI.TalentTree.Editor
             Handles.DrawLine(new Vector2(0f, y), new Vector2(canvas.width, y));
             GUI.Label(new Rect(8f, Mathf.Clamp(y - 18f, 0f, canvas.height - 18f), 160f, 18f),
                 label, EditorStyles.whiteMiniLabel);
+        }
+
+        private void DrawStartBackgrounds(Rect canvas)
+        {
+            Sprite sprite = null;
+            foreach (var node in definition.nodes)
+            {
+                if (FindNodeLayoutFast(node.key)?.showStartBackground != true) continue;
+                if (sprite == null)
+                {
+                    sprite = TalentTreeStartBackground.LoadSprite();
+                    if (sprite == null) return;
+                }
+
+                Vector2 size = TalentTreeStartBackground.GetSize(sprite, NodeSize(node.type)) * zoom;
+                Vector2 center = BoardToCanvas(NodePosition(node), canvas);
+                var rect = new Rect(center - size * 0.5f, size);
+                if (rect.Overlaps(canvas))
+                    GUI.DrawTexture(rect, sprite.texture, ScaleMode.ScaleToFit, true);
+            }
         }
 
         private void DrawEdges(Rect canvas)
