@@ -16,6 +16,7 @@ namespace Dragon.UI.TalentTree.Editor
         private const float RightWidth = 280f;
         private const float MinZoom = 0.001f;
         private const float MaxZoom = 2.5f;
+        private const float MinEdgeScreenWidth = 2f;
         private const float AlignmentGridCellWidth = 164f;
         private const float AlignmentGridCellHeight = 122f;
         private const float MinGridSpacingOnScreen = 24f;
@@ -756,6 +757,9 @@ namespace Dragon.UI.TalentTree.Editor
 
         private void DrawEdges(Rect canvas)
         {
+            float scaledWidth = LineWidth * zoom;
+            float halfWidth = (IsFinite(scaledWidth) ? Mathf.Max(MinEdgeScreenWidth, scaledWidth) : MinEdgeScreenWidth) * 0.5f;
+            var vertices = new Vector3[4];
             for (int i = 0; i < definition.edges.Count; i++)
             {
                 var edge = definition.edges[i];
@@ -765,17 +769,26 @@ namespace Dragon.UI.TalentTree.Editor
 
                 Vector2 start = BoardToCanvas(NodePosition(from), canvas);
                 Vector2 end = BoardToCanvas(NodePosition(to), canvas);
-                if (Mathf.Max(start.x, end.x) < 0f || Mathf.Max(start.y, end.y) < 0f ||
-                    Mathf.Min(start.x, end.x) > canvas.width || Mathf.Min(start.y, end.y) > canvas.height) continue;
-
-                Handles.color = i == selectedEdge ? Color.yellow : LineColor;
-                Handles.DrawLine(start, end, Mathf.Max(1f, LineWidth * zoom));
-                if (zoom < 0.2f && i != selectedEdge) continue;
+                if (Mathf.Max(start.x, end.x) < -halfWidth || Mathf.Max(start.y, end.y) < -halfWidth ||
+                    Mathf.Min(start.x, end.x) > canvas.width + halfWidth ||
+                    Mathf.Min(start.y, end.y) > canvas.height + halfWidth) continue;
 
                 Vector2 delta = end - start;
-                if (delta.sqrMagnitude < 1f) continue;
-                Vector2 direction = delta.normalized;
+                float length = delta.magnitude;
+                if (!IsFinite(length) || length <= 0f) continue;
+                Vector2 direction = delta / length;
                 Vector2 normal = new Vector2(-direction.y, direction.x);
+                Vector2 offset = normal * halfWidth;
+
+                Handles.color = i == selectedEdge ? Color.yellow : LineColor;
+                // Fill the stroke so its interior stays visible at fractional zoom and positions.
+                vertices[0] = start - offset;
+                vertices[1] = end - offset;
+                vertices[2] = end + offset;
+                vertices[3] = start + offset;
+                Handles.DrawAAConvexPolygon(vertices);
+                if (length < 1f || (zoom < 0.2f && i != selectedEdge)) continue;
+
                 Vector2 tip = Vector2.Lerp(start, end, 0.84f);
                 Handles.DrawAAConvexPolygon(tip + direction * 7f,
                     tip - direction * 5f + normal * 4f, tip - direction * 5f - normal * 4f);
