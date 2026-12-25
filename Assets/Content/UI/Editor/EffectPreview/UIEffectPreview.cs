@@ -181,6 +181,7 @@ public static class UIEffectPreviewController
 
     private static void OnEditorUpdate()
     {
+        UISpinePreviewAudio.CheckStage();
         if (!IsPreviewing || EditorApplication.isPlayingOrWillChangePlaymode)
         {
             return;
@@ -487,6 +488,115 @@ internal static class UIEffectPreviewTargetUtility
     }
 }
 
+// Unity's edit-mode audition channel is shared with the AudioClip inspector.
+// Only explicitly tagged preview sources opt in. Never call AudioSource.Play in the scene.
+internal static class UISpinePreviewAudio
+{
+    private const string AutoMenu = "UITools/打开带音效的 Spine 时自动预览";
+    private const string AutoKey = "Dragon.UI.EffectPreview.AutoStartSpineAudio";
+    private static readonly Type AudioUtil = typeof(Editor).Assembly.GetType("UnityEditor.AudioUtil");
+    private const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Static
+        | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+    private static readonly System.Reflection.MethodInfo PlayClip = AudioUtil?.GetMethod("PlayPreviewClip", Flags,
+        null, new[] { typeof(AudioClip), typeof(int), typeof(bool) }, null);
+    private static readonly System.Reflection.MethodInfo StopClips = AudioUtil?.GetMethod("StopAllPreviewClips", Flags);
+    private static readonly System.Reflection.MethodInfo IsPlaying = AudioUtil?.GetMethod("IsPreviewClipPlaying", Flags);
+    private static readonly System.Reflection.FieldInfo InspectorPlayer = typeof(Editor).Assembly
+        .GetType("UnityEditor.AudioClipInspector")?.GetField("s_PlayingInstance", Flags);
+    private static AudioSource current;
+
+    [MenuItem(AutoMenu)]
+    private static void ToggleAutomatic()
+    {
+        EditorPrefs.SetBool(AutoKey, !EditorPrefs.GetBool(AutoKey, true));
+    }
+
+    [MenuItem(AutoMenu, true)]
+    private static bool ValidateAutomatic()
+    {
+        Menu.SetChecked(AutoMenu, EditorPrefs.GetBool(AutoKey, true));
+        return true;
+    }
+
+    private static PrefabStage lastStage;
+
+    // Check once per stage on an editor tick, after the hierarchy and its assets are ready.
+    // A manual stop must not retrigger playback while the same stage is still open.
+    public static void CheckStage()
+    {
+        var stage = PrefabStageUtility.GetCurrentPrefabStage();
+        if (ReferenceEquals(stage, lastStage)) return;
+        if (stage != null && !stage.prefabContentsRoot) return;
+        lastStage = stage;
+        if (stage == null || Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode
+            || UIEffectPreviewController.IsPreviewing || !EditorPrefs.GetBool(AutoKey, true))
+            return;
+
+        foreach (var graphic in stage.prefabContentsRoot.GetComponentsInChildren<SkeletonGraphic>())
+        {
+            if (graphic.isActiveAndEnabled && HasBinding(graphic))
+            {
+                UIEffectPreviewController.StartPreview();
+                break;
+            }
+        }
+    }
+
+    private static AudioSource Find(Component spine, string animationName)
+    {
+        if (spine == null || string.IsNullOrEmpty(animationName)) return null;
+        Transform child = spine.transform.Find("sfx_" + animationName);
+        if (!child || !child.gameObject.activeSelf || !child.CompareTag("EditorOnly")) return null;
+        AudioSource source = child.GetComponent<AudioSource>();
+        return source && source.enabled && !source.mute && source.clip ? source : null;
+    }
+
+    public static bool HasBinding(SkeletonGraphic graphic)
+    {
+        var data = graphic.GetComponent<UIPanelAnimation>()?.spineAnimation;
+        return data != null && (Find(graphic, data.enterName) || Find(graphic, data.loopName));
+    }
+
+    public static AudioSource Begin(Component spine, string name, bool loop)
+    {
+        AudioSource source = Find(spine, name);
+        if (!source || !source.isActiveAndEnabled || current) return null;
+        try
+        {
+            if (PlayClip == null || StopClips == null || IsPlaying == null)
+            {
+                Debug.LogWarning("当前 Unity 版本不支持音效试听，继续预览动画。");
+                return null;
+            }
+            if ((bool)IsPlaying.Invoke(null, null)) return null;
+            PlayClip.Invoke(null, new object[] { source.clip, 0, loop });
+            current = source;
+            return source;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("Spine 音效试听启动失败，继续预览动画。" + ex.GetBaseException().Message);
+            return null;
+        }
+    }
+
+    public static void End(AudioSource source)
+    {
+        if (ReferenceEquals(source, null) || !ReferenceEquals(current, source)) return;
+        current = null;
+        try
+        {
+            // Don't stop another clip if an inspector has taken over the shared channel.
+            if (InspectorPlayer?.GetValue(null) as Editor) return;
+            StopClips.Invoke(null, null);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("停止 Spine 音效试听失败。" + ex.GetBaseException().Message);
+        }
+    }
+}
+
 internal static class UIExtendedEffectPreview
 {
     private const string EmptyAnimationName = "__Empty__";
@@ -495,6 +605,7 @@ internal static class UIExtendedEffectPreview
     private const string UnscaleTimeShaderProperty = "_UnscaleTime";
     private const float ShaderTimeWrap = 314.15f;
 
+    private static readonly List<SkeletonGraphic> DormantSpines = new List<SkeletonGraphic>();
     private static readonly List<SpinePreview> ActiveSpines = new List<SpinePreview>();
     private static readonly List<ShaderMaterialPreview> ActiveShaderMaterials = new List<ShaderMaterialPreview>();
     private static readonly List<AnimatorPreview> ActiveAnimators = new List<AnimatorPreview>();
@@ -631,6 +742,7 @@ internal static class UIExtendedEffectPreview
         }
 
         ActiveSpines.Clear();
+        DormantSpines.Clear();
         for (int i = 0; i < ActiveShaderMaterials.Count; i++)
         {
             try
@@ -669,6 +781,17 @@ internal static class UIExtendedEffectPreview
 
     private static void StartSpines(Targets targets)
     {
+        // Remember only opted-in alternatives, so swapping the visible panel can start its intro.
+        foreach (var root in targets.roots)
+        {
+            foreach (var graphic in root.GetComponentsInChildren<SkeletonGraphic>(true))
+            {
+                if (!graphic.isActiveAndEnabled && UISpinePreviewAudio.HasBinding(graphic)
+                    && !DormantSpines.Contains(graphic))
+                    DormantSpines.Add(graphic);
+            }
+        }
+
         for (int i = 0; i < targets.skeletonGraphics.Count; i++)
         {
             TryStartSpine(new SpinePreview(targets.skeletonGraphics[i]));
@@ -875,6 +998,10 @@ internal static class UIExtendedEffectPreview
             SpinePreview preview = ActiveSpines[i];
             if (!preview.IsValid)
             {
+                preview.StopSound();
+                var graphic = preview.Graphic;
+                if (graphic && UISpinePreviewAudio.HasBinding(graphic))
+                    DormantSpines.Add(graphic);
                 ActiveSpines.RemoveAt(i);
                 continue;
             }
@@ -885,9 +1012,18 @@ internal static class UIExtendedEffectPreview
             }
             catch (Exception ex)
             {
+                preview.StopSound();
                 Debug.LogWarning("Effect preview stopped a Spine component: " + ex.Message);
                 ActiveSpines.RemoveAt(i);
             }
+        }
+
+        for (int i = DormantSpines.Count - 1; i >= 0; --i)
+        {
+            var graphic = DormantSpines[i];
+            if (graphic && !graphic.isActiveAndEnabled) continue;
+            DormantSpines.RemoveAt(i);
+            if (graphic) TryStartSpine(new SpinePreview(graphic));
         }
     }
 
@@ -1373,6 +1509,10 @@ internal static class UIExtendedEffectPreview
         private float switchToLoopAt;
         private float elapsed;
 
+        private AudioSource sound;
+        private double lastAudioUpdate;
+        public SkeletonGraphic Graphic => skeletonGraphic;
+
         public SpinePreview(SkeletonGraphic component) { skeletonGraphic = component; }
         public SpinePreview(SpineSkeletonAnimation component) { skeletonAnimation = component; }
         public SpinePreview(SkeletonMecanim component) { skeletonMecanim = component; }
@@ -1389,7 +1529,8 @@ internal static class UIExtendedEffectPreview
 
         public bool IsValid
         {
-            get { return UIEffectPreviewTargetUtility.IsPreviewable(Component); }
+            get { return UIEffectPreviewTargetUtility.IsPreviewable(Component)
+                    && (skeletonGraphic == null || skeletonGraphic.enabled); }
         }
 
         public bool Start()
@@ -1492,6 +1633,8 @@ internal static class UIExtendedEffectPreview
             }
 
             UpdateDirectSpine(0f);
+            sound = UISpinePreviewAudio.Begin(Component, startName, startLoop);
+            lastAudioUpdate = EditorApplication.timeSinceStartup;
             return true;
         }
 
@@ -1503,11 +1646,26 @@ internal static class UIExtendedEffectPreview
                 return;
             }
 
+            if (!ReferenceEquals(sound, null))
+            {
+                if (!sound || !sound.isActiveAndEnabled || sound.mute)
+                    StopSound();
+                else
+                {
+                    // Audition uses real time, independent of the particle simulation step limit.
+                    double now = EditorApplication.timeSinceStartup;
+                    deltaTime = Mathf.Max(0f, (float)(now - lastAudioUpdate));
+                    lastAudioUpdate = now;
+                }
+            }
             UpdateDirectSpine(deltaTime);
             elapsed += deltaTime;
             if (pendingLoopName != null && elapsed >= switchToLoopAt)
             {
                 animationState.SetAnimation(0, pendingLoopName, true);
+                StopSound();
+                sound = UISpinePreviewAudio.Begin(Component, pendingLoopName, true);
+                lastAudioUpdate = EditorApplication.timeSinceStartup;
                 pendingLoopName = null;
                 UpdateDirectSpine(0f);
             }
@@ -1525,8 +1683,15 @@ internal static class UIExtendedEffectPreview
             }
         }
 
+        public void StopSound()
+        {
+            UISpinePreviewAudio.End(sound);
+            sound = null;
+        }
+
         public void Reset()
         {
+            StopSound();
             if (skeletonGraphic != null)
             {
                 skeletonGraphic.Initialize(true);
