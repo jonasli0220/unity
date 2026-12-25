@@ -17,7 +17,8 @@
 ## Spine 音效
 
 - 打开带有配套音效的 Prefab 时，默认一起预览动画与声音。再次点击「动态预览」即可停止。取消勾选「UITools/打开带音效的 Spine 时自动预览」后，仅在点击「动态预览」时播放。
-- 在 Spine 节点下为每段动画创建一个直接子节点，名称用 `sfx_` 加动画名，例如 `sfx_in` 和 `sfx_idle`。标签设为 `EditorOnly`，挂 AudioSource，指定同目录配套 WAV，关掉 Play On Awake。要单独静音，可勾选该音源的 Mute。
+- 在 Spine 节点下为每段动画创建一个直接子节点，名称用 `sfx_` 加动画名，例如 `sfx_in` 和 `sfx_idle`。挂 AudioSource，指定同目录配套 WAV，关掉 Play On Awake。要单独静音，可勾选该音源的 Mute。
+- 只供预览时，子节点标记为 `EditorOnly`。需要游戏内播放时，把子节点设为 `Untagged`，在父级 SkeletonGraphic 上挂 `UISpineSound`，只给待机音源勾选 Loop。运行时按第 0 轨的实际动画选取音源，总音量与音效音量跟随 Wwise。预览工具在 Play Mode 中会自动停用。
 - 登场播放一次，转入待机时自动换成循环音。一次预览一个音轨，优先跟随第一个启用且配有音效的 Spine。切换角色时先关闭旧节点，再开启新节点。
 - 使用 Unity 编辑器的音频试听通道。音量由素材本身决定，循环跟随动画。不会调用游戏音频中间件，不需要进入 Play Mode。
 

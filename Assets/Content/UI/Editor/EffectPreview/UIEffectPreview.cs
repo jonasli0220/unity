@@ -546,7 +546,9 @@ internal static class UISpinePreviewAudio
     {
         if (spine == null || string.IsNullOrEmpty(animationName)) return null;
         Transform child = spine.transform.Find("sfx_" + animationName);
-        if (!child || !child.gameObject.activeSelf || !child.CompareTag("EditorOnly")) return null;
+        if (!child || !child.gameObject.activeSelf) return null;
+        // Keep the standalone preview tool usable in projects without the runtime companion.
+        if (!child.CompareTag("EditorOnly") && !spine.GetComponent("UISpineSound")) return null;
         AudioSource source = child.GetComponent<AudioSource>();
         return source && source.enabled && !source.mute && source.clip ? source : null;
     }
