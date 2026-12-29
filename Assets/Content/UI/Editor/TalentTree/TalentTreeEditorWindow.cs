@@ -20,6 +20,7 @@ namespace Dragon.UI.TalentTree.Editor
         private const float AlignmentGridCellWidth = 164f;
         private const float AlignmentGridCellHeight = 122f;
         private const float MinGridSpacingOnScreen = 24f;
+        private const float GridSnapRadiusOnScreen = 10f;
         private const int DefinitionPickerId = 0x54414C54;
         private static readonly string[] GuideModeLabels = { "六片区", "横向 1080" };
         private static string LastDefinitionGuidKey => "Dragon.TalentTree.LastDefinitionGuid." + Application.dataPath;
@@ -41,7 +42,8 @@ namespace Dragon.UI.TalentTree.Editor
         private bool marqueeActive;
         private bool marqueeAdditive;
         private bool rightPanning;
-        private bool draggingNode;
+        private string draggedNodeKey;
+        private bool nodeSnapped;
         private int dragUndoGroup = -1;
         private string layoutPalettePressKey;
         private Vector2 layoutPalettePressPosition;
@@ -186,7 +188,7 @@ namespace Dragon.UI.TalentTree.Editor
         private void OnDisable()
         {
             SaveViewport();
-            FinishDragUndo();
+            FinishNodeDrag();
             Undo.undoRedoPerformed -= OnUndoRedo;
         }
 
@@ -261,11 +263,13 @@ namespace Dragon.UI.TalentTree.Editor
             Undo.RegisterCompleteObjectUndo(layout, name);
         }
 
-        private void FinishDragUndo()
+        private void FinishNodeDrag()
         {
-            if (dragUndoGroup < 0) return;
-            EndUndoGroup(dragUndoGroup);
+            if (dragUndoGroup >= 0) EndUndoGroup(dragUndoGroup);
             dragUndoGroup = -1;
+            draggedNodeKey = null;
+            nodeSnapped = false;
+            nodeDragStartPositions.Clear();
         }
 
         private void OnGUI()
@@ -448,6 +452,8 @@ namespace Dragon.UI.TalentTree.Editor
             GUILayout.Space(14);
             GUILayout.Label("画布操作", EditorStyles.boldLabel);
             GUILayout.Label("空白处框选；拖动选中节点整体移动", EditorStyles.wordWrappedMiniLabel);
+            if (TryGetAlignmentGridCell(out _))
+                GUILayout.Label("靠近交点自动吸附，按住 Alt 自由拖动", EditorStyles.wordWrappedMiniLabel);
             GUILayout.Label("右键节点连接；Delete 删除节点或连线", EditorStyles.wordWrappedMiniLabel);
             GUILayout.Label("Shift 框选追加；Shift/Ctrl 点击增减节点", EditorStyles.wordWrappedMiniLabel);
             GUILayout.Label("右键拖动 / 中键拖动：平移", EditorStyles.wordWrappedMiniLabel);
@@ -642,21 +648,49 @@ namespace Dragon.UI.TalentTree.Editor
             GUI.EndGroup();
         }
 
+        private bool TryGetAlignmentGridCell(out Vector2 cell)
+        {
+            cell = Vector2.zero;
+            if (layout == null || !layout.showAlignmentGrid ||
+                !IsFinite(layout.alignmentGridOpacity) || layout.alignmentGridOpacity <= 0f ||
+                !IsFinite(layout.alignmentGridOffset.x) || !IsFinite(layout.alignmentGridOffset.y) ||
+                !IsFinite(layout.alignmentGridScale) || !IsFinite(zoom) || zoom <= 0f) return false;
+
+            // Use the same visible intersections for drawing and snapping at every overview level.
+            float scale = Mathf.Clamp(layout.alignmentGridScale, 0.1f, 4f);
+            while (AlignmentGridCellHeight * scale * zoom < MinGridSpacingOnScreen)
+                scale *= 2f;
+            cell = new Vector2(AlignmentGridCellWidth, AlignmentGridCellHeight) * scale;
+            return true;
+        }
+
+        private bool TrySnapToGrid(Vector2 point, out Vector2 snapped)
+        {
+            snapped = point;
+            if (!TryGetAlignmentGridCell(out var cell)) return false;
+
+            // The diagonals also intersect at cell centers, never at a single-axis midpoint.
+            Vector2 relative = point - layout.alignmentGridOffset;
+            float x = relative.x / cell.x;
+            float y = relative.y / cell.y;
+            var corner = new Vector2(Mathf.Round(x) * cell.x, Mathf.Round(y) * cell.y);
+            var center = new Vector2((Mathf.Floor(x) + 0.5f) * cell.x, (Mathf.Floor(y) + 0.5f) * cell.y);
+            Vector2 nearest = (relative - corner).sqrMagnitude <= (relative - center).sqrMagnitude ? corner : center;
+            float radius = Mathf.Min(GridSnapRadiusOnScreen / zoom, cell.y * 0.25f);
+            if ((relative - nearest).sqrMagnitude > radius * radius) return false;
+
+            snapped = layout.alignmentGridOffset + nearest;
+            return true;
+        }
+
         private void DrawAlignmentGrid(Rect canvas)
         {
-            if (layout == null || !layout.showAlignmentGrid || canvas.width <= 0f || canvas.height <= 0f ||
-                !IsFinite(layout.alignmentGridOpacity) || layout.alignmentGridOpacity <= 0f ||
-                !IsFinite(layout.alignmentGridScale) || !IsFinite(zoom) || zoom <= 0f) return;
-
+            if (canvas.width <= 0f || canvas.height <= 0f || !TryGetAlignmentGridCell(out var cell)) return;
             Vector2 origin = BoardToCanvas(layout.alignmentGridOffset, canvas);
             if (!IsFinite(origin.x) || !IsFinite(origin.y)) return;
 
-            float scale = Mathf.Clamp(layout.alignmentGridScale, 0.1f, 4f) * zoom;
-            // Keep every second line at each overview level so the grid stays anchored.
-            while (AlignmentGridCellHeight * scale < MinGridSpacingOnScreen)
-                scale *= 2f;
-            float cellWidth = AlignmentGridCellWidth * scale;
-            float cellHeight = AlignmentGridCellHeight * scale;
+            float cellWidth = cell.x * zoom;
+            float cellHeight = cell.y * zoom;
             float opacity = Mathf.Clamp01(layout.alignmentGridOpacity);
             float xPhase = (float)PositiveRemainder(origin.x, cellWidth);
             float yPhase = (float)PositiveRemainder(origin.y, cellHeight);
@@ -825,6 +859,11 @@ namespace Dragon.UI.TalentTree.Editor
                 Vector2 center = BoardToCanvas(NodePosition(node), canvas);
                 float radius = NodeSize(node.type) * zoom * 0.5f;
                 if (center.x + radius < 0 || center.y + radius < 0 || center.x - radius > canvas.width || center.y - radius > canvas.height) continue;
+                if (nodeSnapped && node.key == draggedNodeKey)
+                {
+                    Handles.color = new Color(0.3f, 1f, 0.83f);
+                    Handles.DrawWireDisc(center, Vector3.forward, radius + 7f, 2f);
+                }
                 if (radius < 2.5f)
                 {
                     float diameter = Mathf.Max(2f, radius * 2f);
@@ -876,9 +915,8 @@ namespace Dragon.UI.TalentTree.Editor
                     if (e.type == EventType.DragPerform)
                     {
                         DragAndDrop.AcceptDrag();
-                        var node = definition.FindNode(key);
                         Vector2 point = CanvasToBoard(e.mousePosition - rect.position, new Rect(0, 0, rect.width, rect.height));
-                        PlaceNodeLayout(key, point);
+                        PlaceNodeLayout(key, !e.alt && TrySnapToGrid(point, out var snapped) ? snapped : point);
                     }
                     e.Use();
                 }
@@ -936,7 +974,8 @@ namespace Dragon.UI.TalentTree.Editor
                     {
                         e.Use(); Repaint(); return;
                     }
-                    draggingNode = true;
+                    draggedNodeKey = node.key;
+                    nodeSnapped = false;
                     nodeDragStartBoard = CanvasToBoard(local, localRect);
                     nodeDragStartPositions.Clear();
                     foreach (var selectedNode in definition.nodes)
@@ -977,26 +1016,12 @@ namespace Dragon.UI.TalentTree.Editor
                     UpdateMarqueeSelection(new Rect(0, 0, rect.width, rect.height));
                     e.Use(); Repaint(); return;
                 }
-                if (e.button == 0 && draggingNode)
+                if (e.button == 0 && draggedNodeKey != null)
                 {
                     var localRect = new Rect(0, 0, rect.width, rect.height);
                     Vector2 world = CanvasToBoard(e.mousePosition - rect.position, localRect);
-                    Vector2 delta = world - nodeDragStartBoard;
-                    if (delta.sqrMagnitude < 0.0001f) { e.Use(); return; }
-                    StartDragUndo(selectedNodeKeys.Count > 1 ? "移动天赋节点组" : "移动天赋节点");
-                    foreach (var selectedNode in definition.nodes)
-                    {
-                        if (!nodeDragStartPositions.TryGetValue(selectedNode.key, out var start)) continue;
-                        var visual = FindNodeLayoutFast(selectedNode.key);
-                        if (visual == null)
-                        {
-                            visual = new TalentTreeNodeLayout { key = selectedNode.key, position = start };
-                            layout.nodes.Add(visual);
-                            nodeLayoutLookup[selectedNode.key] = visual;
-                        }
-                        visual.position = start + delta;
-                    }
-                    EditorUtility.SetDirty(layout); e.Use(); Repaint(); return;
+                    MoveDraggedNodes(world - nodeDragStartBoard, e.alt);
+                    e.Use(); Repaint(); return;
                 }
             }
             if (e.type == EventType.MouseUp)
@@ -1022,12 +1047,38 @@ namespace Dragon.UI.TalentTree.Editor
                     marqueeBaseSelection.Clear();
                     e.Use(); Repaint(); return;
                 }
-                if (e.button == 0 && draggingNode)
+                if (e.button == 0 && draggedNodeKey != null)
                 {
-                    FinishDragUndo();
-                    draggingNode = false; nodeDragStartPositions.Clear(); e.Use(); return;
+                    FinishNodeDrag();
+                    e.Use(); Repaint(); return;
                 }
             }
+        }
+
+        private void MoveDraggedNodes(Vector2 delta, bool freeMove)
+        {
+            if (!nodeDragStartPositions.TryGetValue(draggedNodeKey, out var anchor)) return;
+            // Measure from the original grab, so the group releases without accumulating snap offsets.
+            Vector2 target = anchor + delta;
+            nodeSnapped = !freeMove && TrySnapToGrid(target, out target);
+            if (nodeSnapped) delta = target - anchor;
+            var current = FindNodeLayoutFast(draggedNodeKey);
+            if (current != null && current.position.Equals(target)) return;
+
+            StartDragUndo(selectedNodeKeys.Count > 1 ? "移动天赋节点组" : "移动天赋节点");
+            foreach (var selectedNode in definition.nodes)
+            {
+                if (!nodeDragStartPositions.TryGetValue(selectedNode.key, out var start)) continue;
+                var visual = FindNodeLayoutFast(selectedNode.key);
+                if (visual == null)
+                {
+                    visual = new TalentTreeNodeLayout { key = selectedNode.key, position = start };
+                    layout.nodes.Add(visual);
+                    nodeLayoutLookup[selectedNode.key] = visual;
+                }
+                visual.position = selectedNode.key == draggedNodeKey ? target : start + delta;
+            }
+            EditorUtility.SetDirty(layout);
         }
 
         private Rect GetMarqueeRect()
@@ -1327,13 +1378,11 @@ namespace Dragon.UI.TalentTree.Editor
 
         private void ClearSelection()
         {
-            FinishDragUndo();
+            FinishNodeDrag();
             selectedNodeKey = null;
             selectedNodeKeys.Clear();
             selectedEdge = -1;
             pendingSourceKey = null;
-            draggingNode = false;
-            nodeDragStartPositions.Clear();
             marqueeActive = false;
             marqueeBaseSelection.Clear();
             layoutPalettePressKey = null;
